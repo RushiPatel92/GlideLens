@@ -28,6 +28,21 @@
  * another update of the same batch, is grey too: promoting leaves the
  * batch's newest update, not this one.
  *
+ * Changed by the owner on 2026-11-30, when sets checked together left a
+ * laptop's rows about 180 px: Check on moved into the header, the summary's
+ * count badges went (the chips carry the counts, and their colour), and what
+ * is said about the sets moved into a rail, beside the rows while sets are
+ * checked together, above them otherwise. The record type is quiet text
+ * before the name, and an opened row's cards start at its left edge.
+ *
+ * And on 2026-12-01, once that was in use on a laptop: Check on moved beside
+ * the title, teal-edged with a filled teal button, as at the header's right
+ * end it was easy to miss; the title, Check on and Close share one line and
+ * one baseline, with what is checked under them; and every other set named
+ * in the header, the banners and the rail's lists links to its page. The
+ * set the page shows stays text. "Check the next 2,000" is a plain button:
+ * pink means Stale here, and the one filled button is Check.
+ *
  * An opened row is a card per instance (owner's pick, 2026-11-12, of an
  * independent design): this instance's, and after a check the checked
  * instance's, each headed by its name in bold and edged in its colour, side
@@ -85,18 +100,28 @@
   /* The card for the instance checked: teal where promoting replaces
    * nothing made there, grey where the content matches, amber otherwise. */
   const thereCardTone = (kind) => (kind === "runs" || THERE_OK.has(kind) ? "teal" : THERE_GREY.has(kind) ? "grey" : "amber");
-  const SUMMARY_WORDS = {
-    stale: "stale",
-    cant: "can't tell",
-    batch: "in this batch",
-    same: "same content",
-    current: "current",
+  /* Sets checked together say "these sets" where a batch says "this batch":
+   * the same verdict, a newer version in a set checked with this one. */
+  const GROUP_WORDS = {
+    badge: "IN THESE SETS",
+    say: "In these sets",
+    there: "OTHER SET'S VERSION THERE",
   };
+  const grouped = (view) => Boolean(view && view.unit === "group");
+  const badgeWord = (verdict) => (verdict === "batch" && grouped(panel && panel.view) ? GROUP_WORDS.badge : BADGE_WORDS[verdict]);
+  const sayWord = (verdict) => (verdict === "batch" && grouped(panel && panel.view) ? GROUP_WORDS.say : VERDICT_SAY[verdict]);
+  const thereWord = (kind) => (kind === "inbatch" && grouped(panel && panel.view) ? GROUP_WORDS.there : THERE_WORDS[kind]);
+  /* Several sets checked as one: a batch with its children, or sets
+   * checked together. Its own verdict, "batch", then shows. */
+  const checkedAsOne = (view) => Boolean(view && (view.unit === "batch" || view.unit === "group" ||
+    (view.batch && view.batch.included)));
+  const groupOn = (view) => Boolean(view && view.group && view.group.included);
 
   let host = null;
   let shadow = null;
   let els = null;
   let keydownHandler = null;
+  let resizeHandler = null;
   let callbacks = {};
   let opener = null;
   let panel = null;
@@ -116,13 +141,71 @@
       display:flex;flex-direction:column;overflow:hidden;background:var(--panel);
       border:1px solid var(--border);border-radius:12px;box-shadow:0 28px 80px rgba(0,0,0,.65);
       color:var(--text)}
-    .header{display:flex;align-items:flex-start;gap:14px;padding:16px 20px 12px;
-      border-bottom:1px solid #2e2e4e}.heading{flex:1;min-width:0}
-    h2{font-size:17px;line-height:1.2;margin:0 0 4px;color:#f5f5ff;font-weight:650}
-    .subtitle{font-size:12px;color:var(--muted);line-height:1.45;margin:0;overflow-wrap:anywhere;max-width:90ch}
+    /* Two lines. The first: the title, Check on beside it where the eye
+       starts, and Close at the right. Their words sit on one baseline, so
+       no text is higher than the next, and the line is one height whether
+       Check on shows its controls, its hint or nothing. Check on wraps
+       within its own column; under 680 px it takes a line of its own. The
+       second: what is checked, a line of facts rather than prose, so it
+       takes the full width and stays on one line on a laptop. */
+    .header{display:flex;flex-direction:column;gap:6px;padding:10px 14px 10px 20px;border-bottom:1px solid #2e2e4e}
+    .head-top{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;align-content:center;
+      gap:8px 22px;min-height:38px}
+    h2{font-size:17px;line-height:1.2;margin:0;color:#f5f5ff;font-weight:650;white-space:nowrap}
+    .subtitle{font-size:12px;color:var(--muted);line-height:1.45;margin:0;overflow-wrap:anywhere}
     .subtitle strong{color:#e8e8f6;font-weight:600}
+    /* Its own column even when Check on is hidden and leaves its cell empty. */
+    .head-top .close{grid-column:3}
     .close{border:0;background:transparent;color:var(--muted);padding:3px 6px;font-size:13px;
       cursor:pointer;border-radius:5px}.close:hover{color:#fff;background:#2d2d48}
+    /* Under the header: what is said about the sets (the rail), then the
+       filters and rows. While sets are checked together the rail sits
+       beside the rows and each scrolls on its own, so a long list of sets
+       never takes height from the rows; in a narrow window it sits above
+       them, held to 40% of the height with its own scroll. Otherwise the
+       rail sits above the rows and scrolls away with them, under pinned
+       filters. The body's scroll-padding-top follows the filter line's
+       height, set from script, so a focused row is never under it. */
+    .body{flex:1;min-height:0;overflow:auto}
+    .main{min-width:0}
+    .rail{padding-bottom:2px}
+    .rail:focus-visible{outline:2px solid var(--teal);outline-offset:-2px}
+    .bar{position:sticky;top:0;z-index:1;background:var(--panel);display:flex;flex-wrap:wrap;
+      align-items:center;gap:6px 16px;padding:10px 20px 9px;border-bottom:1px solid #292944}
+    .bar .progress{margin-left:auto;max-width:90ch}
+    .progress .warn{color:#f0d9a6}
+    @media(max-width:899px){
+      .body.with-rail .rail{max-height:40vh;overflow:auto;border-bottom:1px solid #2e2e4e;padding-bottom:12px}
+    }
+    @media(min-width:900px){
+      .body.with-rail{display:grid;grid-template-columns:clamp(330px,26%,440px) minmax(0,1fr);overflow:hidden}
+      .body.with-rail .rail{overflow:auto;min-height:0;border-right:1px solid #2e2e4e;background:#1b1b2b;padding-bottom:16px}
+      .body.with-rail .main{display:flex;flex-direction:column;min-height:0}
+      .body.with-rail .bar{position:static}
+      .body.with-rail .rows{flex:1;overflow:auto;min-height:0}
+      .body.with-rail .banners{padding:0 16px 0 20px}
+      .body.with-rail .banner{padding-right:11px}
+      .body.with-rail .batch-line,.body.with-rail .order,.body.with-rail .rail-sec{margin-left:20px;margin-right:16px;max-width:none}
+      /* A narrow rail: a set's state and date on their own line under its
+         name, so a wrap never splits them mid-phrase. */
+      .body.with-rail .order-list .o-meta,.body.with-rail .newer-list .o-meta{display:block;margin-left:0}
+      .body.with-rail .order-list{gap:5px}
+    }
+    .rail-sec{margin:12px 20px 0;font-size:12px;line-height:1.45;color:#d6d6ea;max-width:90ch}
+    /* Nothing checked yet: the section stays (its answer is a live region,
+       which must be in place before it is filled) but takes no room. */
+    .rail-sec.idle{margin-top:0}
+    .rail-head b{color:#e4e4f1;font-weight:650;text-transform:none;letter-spacing:0;font-size:11.5px}
+    .newer-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px}
+    /* A set's name links to its page; one with no page to open is bold text.
+       A link is a button, which lines up by its last line: held to the top,
+       a long name's list number stays beside its first line. */
+    .o-name{color:#f0f0fa;font-weight:600;overflow-wrap:anywhere}
+    .link.set-link{font-size:12px;font-weight:600;color:#9be3da;text-align:left;overflow-wrap:anywhere;
+      vertical-align:top;text-decoration-color:rgba(155,227,218,.45)}
+    .link.set-link:hover{color:#d9fbf7;text-decoration-color:currentColor}
+    .newer-list .o-meta{color:#9a9ab3;font-size:11.5px;margin-left:6px}
+    .newer-list .more-sets{color:#9a9ab3;font-size:11.5px}
     .banners{display:flex;flex-direction:column;gap:6px;padding:0 20px}
     .banners:not(:empty){padding-top:10px}
     /* A banner keeps its full width; its right padding holds the text to
@@ -132,21 +215,37 @@
     .banner.warn{border-color:var(--amber-line);background:#2c2619;color:#f0d9a6}
     .batch-line{display:flex;align-items:center;gap:8px;margin:10px 20px 0;font-size:12px;color:#d6d6ea}
     .batch-line input{accent-color:var(--teal);width:auto}
-    .summary{padding:12px 20px 10px;border-bottom:1px solid #292944;background:var(--raised);
-      display:flex;flex-direction:column;gap:6px;margin-top:10px}
-    .sum-main{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13.5px;color:#f0f0fa}
-    .sum-label{margin-right:4px}
-    .sum-newer{font-size:11.5px;color:#aaaac1;line-height:1.5;overflow-wrap:anywhere;max-width:90ch}
-    .sum-newer b{color:#e4e4f1;font-weight:600}
+    /* Sets checked together: the order to commit them in, oldest first
+       unless a record needs otherwise. */
+    .order{margin:10px 20px 0;font-size:12px;line-height:1.45;color:#d6d6ea;max-width:90ch}
+    .order-head,.rail-head{color:#9a9ab3;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;margin-bottom:3px}
+    .order-status{margin:0 0 4px}
+    .order-status.ok{color:#8fe0d6;font-weight:600}
+    .order-status.warn{color:var(--amber);font-weight:600}
+    .order-list{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:2px}
+    .order-list .o-meta{color:#9a9ab3;font-size:11.5px;margin-left:6px}
+    .order-list .o-after{display:block;color:#bdbdd0;font-size:11.5px}
+    .order-list .o-after.warn{color:var(--amber)}
+    /* After a check, where each set stands on the instance checked. */
+    .order-list .o-there{display:block;color:#bdbdd0;font-size:11.5px}
+    .order-list .o-there b{color:#e4e4f1;font-weight:600}
     .progress{display:flex;align-items:center;gap:8px;font-size:11px;color:#aaaac1;min-height:16px}
     .spinner{width:12px;height:12px;border-radius:50%;border:2px solid #45456b;flex:none;
       border-top-color:var(--teal);animation:spin .7s linear infinite}
     @keyframes spin{to{transform:rotate(360deg)}}
     @media(prefers-reduced-motion:reduce){.spinner{animation:none}}
-    .check{padding:10px 20px;border-bottom:1px solid #292944;display:flex;flex-direction:column;gap:7px}
-    .check-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px;color:#bdbdd0}
+    /* Check on, beside the title: the one teal-edged group in the header,
+       with the panel's one filled teal button, so it is seen before a row. */
+    .check{justify-self:start;min-width:0;max-width:100%}
+    .check-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:3px 3px 3px 12px;
+      border:1px solid #2f6f68;border-radius:9px;background:#152b2b;font-size:12.5px;color:#bff3ec}
+    .check-row label{font-weight:600}
     .check-row select{background:#151522;color:#f0f0fa;border:1px solid #555578;border-radius:7px;
-      padding:6px 8px;color-scheme:dark;max-width:100%}
+      padding:5px 8px;color-scheme:dark;max-width:100%}
+    .btn.go{background:var(--teal);border-color:var(--teal);color:#0d2a27;font-weight:650;padding:6px 16px}
+    .btn.go:hover:not(:disabled){background:#62e2d5;color:#0d2a27}
+    /* A light ring inside the box's edge: a teal one merged with it. */
+    .btn.go:focus-visible{outline-color:#d9fbf7;outline-offset:1px}
     .check-row select:focus{border-color:var(--teal);outline:none;box-shadow:0 0 0 3px rgba(49,212,196,.14)}
     .check-hint{font-size:11.5px;color:#9a9ab3;line-height:1.45;max-width:90ch}
     .check-out{display:flex;flex-direction:column;gap:3px;font-size:12px;line-height:1.5;color:#d6d6ea;
@@ -161,16 +260,20 @@
     .btn{border:1px solid #5b5b86;background:#3f4067;color:#e6e6f5;border-radius:7px;padding:6px 12px;
       cursor:pointer;font-size:12px}
     .btn:hover:not(:disabled){background:#4a4b78;color:#fff}
-    .btn.pink{background:var(--pink);border-color:var(--pink);color:#2a0d1a;font-weight:650}
-    .btn.pink:hover:not(:disabled){background:#ff85bb}
     button:disabled{opacity:.48;cursor:default}
-    .chips{display:flex;flex-wrap:wrap;gap:6px;padding:10px 20px 8px}
+    .chips{display:flex;flex-wrap:wrap;gap:6px}
     .chip{border:1px solid #4a4a6e;background:transparent;color:#cfcfe6;border-radius:999px;
       padding:4px 10px;font-size:11.5px;cursor:pointer;font-variant-numeric:tabular-nums}
     .chip:hover{background:#2d2d48}
     .chip.there{border-color:var(--amber-line);color:var(--amber)}
+    /* The chips carry the counts, in the colours of the row badges: Stale
+       pink and Can't tell amber while there are any, a count of none dimmed. */
+    .chip.c-stale{background:#4a2338;border-color:var(--pink);color:#ffd6e8}
+    .chip.c-cant{background:#2c2619;border-color:var(--amber-line);color:var(--amber)}
+    .chip.c-stale:hover,.chip.c-cant:hover{filter:brightness(1.2)}
+    .chip.zero{border-color:#3a3a58;color:#9a9ab3}
     .chip[aria-pressed="true"]{background:#173d3a;border-color:var(--teal);color:#d9fbf7}
-    .rows{flex:1;overflow:auto;min-height:0}
+    .rows{min-height:0}
     .row{padding:9px 20px;border-bottom:1px solid #282841}
     .row.click .row-head{cursor:pointer}
     .row.click:has(> .row-head:hover){background:#262640}
@@ -178,8 +281,10 @@
     .row-head:focus-visible{outline:2px solid var(--teal);outline-offset:3px}
     .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;
       clip:rect(0 0 0 0);white-space:nowrap;border:0}
-    .row-top{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr) auto auto;gap:10px;align-items:baseline}
-    .r-type{color:#9a9ab3;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    /* The record type is quiet text just before the name, not a column of
+       its own: a column left its width empty beside every opened card. */
+    .row-top{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:10px;align-items:baseline}
+    .r-type{color:#9a9ab3;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
     .r-name{color:#f0f0fa;font-size:13px;font-weight:600;min-width:0;overflow:hidden;
       text-overflow:ellipsis;white-space:nowrap}
     .r-sub{color:#8f8fa9;font-weight:400;font-size:11px;margin-left:6px}
@@ -194,12 +299,9 @@
     .b-there{background:#2c2619;border-color:var(--amber-line);color:var(--amber)}
     .b-there.same{background:transparent;border-color:#4a4a6e;color:#b9b3e8}
     .b-there.ok{background:#173d3a;border-color:#2f6f68;color:#8fe0d6}
-    .sum-badge{font-size:12px;font-weight:650;letter-spacing:0;padding:3px 9px;cursor:pointer;
-      font-variant-numeric:tabular-nums}
-    .sum-badge:hover{filter:brightness(1.18)}
-    .sum-badge.zero{opacity:.45}
-    .r-detail{margin:6px 0 2px;padding-left:160px;font-size:12px;line-height:1.5;color:#c8c8dc;overflow-wrap:anywhere;
-      max-width:calc(160px + 90ch)}
+    /* An opened row's cards, and a closed row's note, start at the row's
+       left edge. */
+    .r-detail{margin:6px 0 2px;font-size:12px;line-height:1.5;color:#c8c8dc;overflow-wrap:anywhere;max-width:90ch}
     .flags{display:inline-flex;flex-wrap:wrap;gap:4px;margin-left:4px}
     .flag{font-size:10.5px;padding:0 6px;border-radius:4px;border:1px solid #4a4a6e;color:#c9c9de}
     .flag.progress{border-color:#2f6f68;color:#8fe0d6}
@@ -253,7 +355,14 @@
     button:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
     @media(max-width:680px){.overlay{padding:8px}.panel{width:100%;height:calc(100vh - 16px)}
       .row-top{grid-template-columns:minmax(0,1fr) auto}.r-type,.r-action{display:none}
-      .r-detail{padding-left:0}.r-meta{display:block}}
+      .r-meta{display:block}
+      /* Check on on a line of its own under the title, its list taking the
+         room left: beside the title it wrapped to three lines. */
+      .check{grid-column:1/-1;grid-row:2;justify-self:stretch}
+      .head-top .close{grid-row:1}
+      .check-row{flex-wrap:nowrap}
+      .check-row label{flex:none}
+      .check-row select{flex:1 1 auto;min-width:0}}
   `;
 
   /* ------------------------------------------------------------------ *
@@ -414,8 +523,12 @@
    * list may be partial or the set isn't one to move: said as a success. */
   function allClear(view, rows) {
     const totals = view.totals || {};
+    /* A commit order to change, sets no order can place, or records whose
+     * order can't be told are all something to look at. */
+    const order = view.group && view.group.included ? view.group.order : null;
+    const stuck = Boolean(order && (order.cycle || (order.against && order.against.length) || order.unplaced));
     return view.phase === "done" && Boolean(totals.exact) && rows.length > 0 && !rows.some(needsAttention) &&
-      !(view.banners || []).some((banner) => banner.kind === "warn");
+      !(view.banners || []).some((banner) => banner.kind === "warn") && !stuck;
   }
 
   /* The checked instance's answer for a row: there is one only where it
@@ -440,7 +553,8 @@
   /* U2: Needs attention while there is any and nothing has been picked. A
    * pick of Differs there lapses with the check that answered it. */
   function activeFilter(rows) {
-    if (panel.filter && (panel.filter !== "there" || rows.some(differsThere))) return panel.filter;
+    if (panel.filter && (panel.filter !== "there" || rows.some(differsThere)) &&
+      (panel.filter !== "unplaced" || rows.some((row) => row.orderUnknown))) return panel.filter;
     return rows.some(needsAttention) ? "attention" : "all";
   }
 
@@ -448,6 +562,7 @@
     if (filter === "all") return true;
     if (filter === "attention") return needsAttention(row);
     if (filter === "there") return differsThere(row);
+    if (filter === "unplaced") return Boolean(row.orderUnknown);
     return row.verdict === filter;
   }
 
@@ -478,14 +593,30 @@
     const rows = (view && view.rows) || [];
     const c = counts(rows);
     const totals = (view && view.totals) || {};
-    const batch = view && view.batch && view.batch.included;
+    const together = groupOn(view);
+    const batch = !together && view && view.batch && view.batch.included;
+    const what = together ? "a group of " + view.group.sets.length + " update sets checked together"
+      : batch ? "a batch of " + ((view.batch.setCount || 0) + 1) + " update sets" : "one update set";
     const lines = [
-      "Update Set Lens: " + (batch ? "a batch of " + ((view.batch.setCount || 0) + 1) + " update sets" : "one update set") + ".",
+      "Update Set Lens: " + what + ".",
       "Checked " + (totals.checked || 0) +
         (totals.total != null ? (totals.exact ? " of " : " of up to ") + totals.total : "") + " updates.",
-      "Stale " + c.stale + ", can't tell " + c.cant + (batch ? ", in this batch " + c.batch : "") +
+      "Stale " + c.stale + ", can't tell " + c.cant +
+        (together ? ", in these sets " + c.batch : batch ? ", in this batch " + c.batch : "") +
         ", same content " + c.same + ", current " + c.current + ".",
     ];
+    /* The order in counts only: no set's name leaves the screen. */
+    const order = together ? view.group.order : null;
+    if (order) {
+      const unplaced = Number(order.unplaced) || 0;
+      const main = order.cycle ? "no order works for " + order.cycle.length + " sets"
+        : order.against.length ? "differs from creation order for " + order.against.length +
+          (order.against.length === 1 ? " pair" : " pairs") + " of sets"
+          : order.rules ? "creation order works"
+            : unplaced ? "" : "doesn't matter, no record is changed by two of these sets";
+      const unknown = unplaced ? unplaced + (unplaced === 1 ? " record" : " records") + " can't be placed" : "";
+      lines.push("Commit order: " + [main, unknown].filter(Boolean).join("; ") + (order.soFar ? " (so far)" : "") + ".");
+    }
     if (remoteCounts) {
       /* What the update's own history placed, only when it placed any, so a
        * check that placed nothing reads as it always did. */
@@ -499,7 +630,8 @@
       lines.push(
         "On the other instance: runs this set's version " + remoteCounts.runs +
         ", same content " + remoteCounts.same +
-        (remoteCounts.inBatch ? ", another update of this batch " + remoteCounts.inBatch : "") +
+        (remoteCounts.inBatch ? (together ? ", another update from these sets " : ", another update of this batch ") +
+          remoteCounts.inBatch : "") +
         placed + ", another version " + remoteCounts.other +
         ", no readable current version " + remoteCounts.none + ", can't tell " + remoteCounts.cant + "."
       );
@@ -511,13 +643,29 @@
    * Painting
    * ------------------------------------------------------------------ */
 
+  /* Another set's name: a link to its page where the engine built one, from
+   * an id it checked; otherwise text. */
+  function setNameNode(name, url, focusKey) {
+    if (!url) return el("span", "o-name", name);
+    const node = linkButton({ label: name, url });
+    node.className = "link set-link";
+    return remember(node, focusKey);
+  }
+
+  /* Strings, and the parent as a link to its page when there is one. */
   function subtitleParts(view) {
     const subject = view.subject;
     const parts = [];
     if (subject.stateLabel) parts.push(subject.stateLabel);
     if (subject.scope) parts.push(subject.scope);
     if (subject.createdBy) parts.push("created by " + subject.createdBy + (subject.createdOn ? " on " + subject.createdOn : ""));
-    if (subject.parentName) parts.push("child of “" + subject.parentName + "”");
+    if (subject.parentName && subject.parentUrl) {
+      const parent = el("span", null, "child of ");
+      parent.appendChild(setNameNode(subject.parentName, subject.parentUrl, "parent-link"));
+      parts.push(parent);
+    } else if (subject.parentName) {
+      parts.push("child of “" + subject.parentName + "”");
+    }
     const totals = view.totals || {};
     if (totals.total != null) {
       parts.push((totals.exact ? "" : "up to ") + plural(totals.total, "update", "updates"));
@@ -536,20 +684,43 @@
       subtitle.appendChild(document.createTextNode(" · " + bits.filter(Boolean).join(" · ")));
       return;
     }
+    if (groupOn(view)) {
+      /* Sets checked together: the story they share, then how many. */
+      const count = view.group.sets.length;
+      const story = str(view.group.story);
+      subtitle.appendChild(el("strong", null, story || plural(count, "update set", "update sets")));
+      const bits = [story ? plural(count, "update set", "update sets") + " checked together" : "checked together"];
+      const totals = view.totals || {};
+      if (totals.total != null) bits.push((totals.exact ? "" : "up to ") + plural(totals.total, "update", "updates"));
+      subtitle.appendChild(document.createTextNode(" · " + bits.join(" · ")));
+      return;
+    }
     if (!view.subject) {
       subtitle.textContent = view.error ? "" : "Reading the update set…";
       return;
     }
-    subtitle.appendChild(el("strong", null, view.subject.name || "Unnamed update set"));
-    const parts = subtitleParts(view);
-    if (parts.length) subtitle.appendChild(document.createTextNode(" · " + parts.join(" · ")));
+    /* The set's own name: text when the page shows it, else a link to it. */
+    const name = view.subject.name || "Unnamed update set";
+    subtitle.appendChild(view.subject.url ? setNameNode(name, view.subject.url, "subject-link") : el("strong", null, name));
+    subtitleParts(view).forEach((part) => {
+      subtitle.appendChild(document.createTextNode(" · "));
+      subtitle.appendChild(typeof part === "string" ? document.createTextNode(part) : part);
+    });
   }
 
+  /* A banner's sentence, each set it names with a page to open drawn as a
+   * link; the engine hands the pieces, so no sentence is taken apart here. */
   function paintBanners(view) {
     clear(els.banners);
     (view.banners || []).forEach((banner) => {
       const node = el("div", "banner" + (banner.kind === "warn" ? " warn" : ""));
-      node.appendChild(document.createTextNode(banner.text));
+      if (Array.isArray(banner.parts) && banner.parts.length) {
+        banner.parts.forEach((part, index) => node.appendChild(typeof part === "string"
+          ? document.createTextNode(part)
+          : setNameNode(str(part.name), str(part.url), "banner-set:" + banner.text + ":" + index)));
+      } else {
+        node.appendChild(document.createTextNode(banner.text));
+      }
       if (banner.links && banner.links.length) {
         const links = el("span", "links");
         links.style.display = "inline-flex";
@@ -590,46 +761,204 @@
     els.batch.appendChild(label);
   }
 
+  /* The other sets named for this set's story, behind a tick box like the
+   * batch's; and, while sets are checked together, the order to commit
+   * them in. */
+  function paintGroup(view) {
+    const group = view.group;
+    clear(els.group);
+    clear(els.storyTick);
+    setHidden(els.group, !group);
+    setHidden(els.storyTick, !group || group.fixed);
+    if (!group) return;
+    if (!group.fixed) {
+      const label = el("label", "batch-line");
+      const box = el("input");
+      box.type = "checkbox";
+      box.setAttribute("type", "checkbox");
+      box.checked = Boolean(group.included);
+      setDisabled(box, Boolean(view.busy));
+      box.addEventListener("change", () => {
+        panel.filter = null;
+        panel.shown = PAGE_SIZE;
+        panel.expanded.clear();
+        forgetRemote();
+        if (isFn(callbacks.onToggleStory)) callbacks.onToggleStory(Boolean(box.checked));
+      });
+      remember(box, "story-toggle");
+      label.appendChild(box);
+      const others = Number(group.others) || 0;
+      label.appendChild(document.createTextNode(" Also check the " +
+        (others === 1 ? "other set" : others.toLocaleString() + " other sets") + " for " + str(group.story) +
+        (group.more ? " (the first " + (others + 1) + " found)" : "")));
+      els.storyTick.appendChild(label);
+    }
+    if (!group.included) return;
+    els.group.appendChild(orderBlock(view));
+  }
+
+  /* A finished check of sets checked together: where each set stands on the
+   * instance checked, by the set's id. The engine hands these over beside
+   * the lines that name each set, marked `set`, so the panel says them under
+   * the set's number instead of repeating its name in a line of its own. */
+  function setsThere(view) {
+    const out = new Map();
+    const remote = panel.remote;
+    if (!groupOn(view) || remote.state !== "done" || !Array.isArray(remote.sets)) return out;
+    remote.sets.forEach((entry) => {
+      if (entry && str(entry.setId) && str(entry.word)) out.set(str(entry.setId), str(entry.word));
+    });
+    return out;
+  }
+
+  /* Every listed set has its answer under it, so the lines naming them can
+   * go. One set short (a future cap, say) and they all stay. */
+  function answersPlaced(view) {
+    const there = setsThere(view);
+    if (!there.size) return false;
+    const group = view.group || {};
+    const sets = (group.order && group.order.sets) || group.sets || [];
+    return sets.length > 0 && sets.every((set) => there.has(set.sysId));
+  }
+
+  function numbersList(numbers) {
+    const sorted = numbers.filter(Boolean).sort((a, b) => a - b).map(String);
+    if (sorted.length <= 1) return sorted.join("");
+    return sorted.slice(0, -1).join(", ") + " and " + sorted[sorted.length - 1];
+  }
+
+  /* The sets, numbered, in the order to commit them, with a line saying
+   * whether that is the order they were created in. Everything refers to
+   * sets by their number in the list: set names run past 60 characters,
+   * and repeated in every line they pushed the rows off a live panel. */
+  function orderBlock(view) {
+    const group = view.group;
+    const order = group.order;
+    const block = el("div", "order");
+    block.setAttribute("role", "group");
+    const sets = order ? order.sets : group.sets;
+    const ruled = Boolean(order && order.rules);
+    /* No order to commit in when none works: the heading must not offer one. */
+    const head = el("div", "order-head", ruled && !order.cycle ? "Commit in this order" : "Sets checked together");
+    head.id = "snh-usl-order-head";
+    block.setAttribute("aria-labelledby", head.id);
+    block.appendChild(head);
+    const position = new Map(sets.map((set, index) => [set.sysId, index + 1]));
+    const moved = Boolean(order && (order.cycle || order.against.length));
+    if (order) {
+      const soFar = order.soFar ? "So far: " : "";
+      const unplaced = Number(order.unplaced) || 0;
+      if (order.cycle) {
+        const ids = Array.isArray(order.cycleIds) ? order.cycleIds : [];
+        block.appendChild(markedLine("div", "order-status warn", "≠",
+          soFar + "No order works for sets " + numbersList(ids.map((id) => position.get(id))) +
+          ": each holds the newest version of a record " + (ids.length === 2 ? "the other" : "another of them") +
+          " also changed. Make them one batch: ServiceNow then commits only the newest version of each record."));
+      } else if (order.against.length) {
+        const said = order.against.slice(0, 3).map((rule) => "commit " + position.get(rule.thenId) + " after " + position.get(rule.firstId));
+        const more = order.against.length - said.length;
+        block.appendChild(markedLine("div", "order-status warn", "≠",
+          soFar + "Not the order they were created in: " + said.join("; ") + (more ? "; and " + more + " more" : "") + "."));
+      } else if (ruled && !unplaced) {
+        block.appendChild(markedLine("div", "order-status ok", "✓", soFar + "Commit them in the order they were created."));
+      } else if (ruled) {
+        block.appendChild(el("div", "order-status", soFar + "Where the order is known, commit them in the order they were created."));
+      } else if (!unplaced) {
+        block.appendChild(el("div", "order-status",
+          soFar + "No record is changed by two of these sets with different content, so the order doesn't matter."));
+      }
+      /* Never "the order doesn't matter" or a tick while two sets changed a
+       * record and which goes last can't be told. Each such row says why;
+       * "Show them" filters to them, as a chip does. */
+      if (unplaced) {
+        const line = markedLine("div", "order-status warn", "≠",
+          (order.cycle || order.against.length || ruled ? "" : soFar) +
+          (unplaced === 1
+            ? "1 record was changed differently by two of these sets, and which set should go last for it can't be told here. "
+            : plural(unplaced, "record", "records") +
+              " were changed differently by two of these sets, and which set should go last for them can't be told here. "));
+        line.appendChild(remember(button("link", unplaced === 1 ? "Show it" : "Show them", () => setFilter("unplaced")), "order-unplaced"));
+        block.appendChild(line);
+      }
+      if (sets.some((set) => set.arrived)) {
+        block.appendChild(el("div", "order-status",
+          "Some of these sets were committed here from another instance, so this is the order they ran in here. " +
+          "Read the order on the instance where the work was done."));
+      }
+    }
+    const against = new Set(order ? order.against.map((rule) => rule.firstId + "\u0000" + rule.thenId) : []);
+    const there = setsThere(view);
+    const urls = new Map((group.sets || []).map((set) => [set.sysId, str(set.url)]));
+    const list = el("ol", "order-list");
+    sets.forEach((set) => {
+      const item = el("li");
+      item.appendChild(setNameNode(str(set.name) || "Unnamed update set", urls.get(set.sysId), "order-link:" + set.sysId));
+      /* Dates only where the order departs from creation: there they are
+       * the evidence; otherwise the numbering already says it. */
+      const meta = [set.stateLabel, set.isDefault ? "Default set" : "", moved && set.createdOn ? "created " + set.createdOn : ""]
+        .filter(Boolean).join(" · ");
+      if (meta) item.appendChild(el("span", "o-meta", meta));
+      const after = Array.isArray(set.after) ? set.after : [];
+      if (after.length) {
+        const late = after.some((rule) => against.has(rule.sysId + "\u0000" + set.sysId));
+        const numbers = after.map((rule) => position.get(rule.sysId));
+        const held = Number(set.held) || after.reduce((sum, rule) => sum + (Number(rule.records) || 0), 0);
+        item.appendChild(el("span", "o-after" + (late ? " warn" : ""),
+          "After " + numbersList(numbers) + ": it holds the newer version of " + plural(held, "record", "records") + " " +
+          (numbers.length === 1 ? "that set" : "those sets") + " also changed."));
+      }
+      if (there.has(set.sysId)) {
+        const line = el("span", "o-there", "On ");
+        line.appendChild(el("b", null, panel.remote.instance || "the other instance"));
+        line.appendChild(document.createTextNode(": " + there.get(set.sysId) + "."));
+        item.appendChild(line);
+      }
+      list.appendChild(item);
+    });
+    block.appendChild(list);
+    return block;
+  }
+
   function newerWork(rows) {
     const bySet = new Map();
     rows.forEach((row) => {
       if (row.verdict !== "stale" || !row.newerSetName) return;
       const key = row.newerSetId || row.newerSetName;
-      const entry = bySet.get(key) || { name: row.newerSetName, state: row.newerSetState, count: 0 };
+      const entry = bySet.get(key) || { key, name: row.newerSetName, url: str(row.newerSetUrl), state: row.newerSetState, count: 0 };
       entry.count += 1;
       bySet.set(key, entry);
     });
     return Array.from(bySet.values()).sort((a, b) => b.count - a.count || compareText(a.name, b.name));
   }
 
-  function paintSummary(view, rows) {
-    const c = counts(rows);
-    clear(els.sumMain);
-    els.sumMain.appendChild(el("span", "sum-label", "Before promoting:"));
-    const keys = ["stale", "cant", "same"].concat(view.batch && view.batch.included ? ["batch"] : []).concat(["current"]);
-    keys.forEach((key) => {
-      const badge = button(
-        "badge sum-badge b-" + key + (c[key] ? "" : " zero"),
-        c[key].toLocaleString() + " " + SUMMARY_WORDS[key],
-        () => setFilter(key)
-      );
-      badge.setAttribute("aria-label", "Show only the " + SUMMARY_WORDS[key] + " rows: " + c[key]);
-      els.sumMain.appendChild(remember(badge, "sum:" + key));
-    });
-
-    clear(els.sumNewer);
+  /* In the rail: the sets, other than the one(s) checked, that hold a newer
+   * version of a Stale row, a line each. Set names run long; side by side
+   * they wrapped to three lines. */
+  function paintNewer(rows) {
+    clear(els.newer);
     const newer = newerWork(rows);
-    setHidden(els.sumNewer, !newer.length);
-    if (newer.length) {
-      els.sumNewer.appendChild(document.createTextNode("Newer work in: "));
-      newer.slice(0, 5).forEach((entry, index) => {
-        if (index) els.sumNewer.appendChild(document.createTextNode(" · "));
-        els.sumNewer.appendChild(el("b", null, entry.name));
-        els.sumNewer.appendChild(document.createTextNode(" (" + (entry.state ? entry.state.toLowerCase() + ", " : "") + entry.count + ")"));
-      });
-      if (newer.length > 5) els.sumNewer.appendChild(document.createTextNode(" · and " + (newer.length - 5) + " more"));
-    }
+    setHidden(els.newer, !newer.length);
+    if (!newer.length) return;
+    const head = el("div", "rail-head", "Newer work in");
+    head.id = "snh-usl-newer-head";
+    const list = el("ul", "newer-list");
+    list.setAttribute("aria-labelledby", head.id);
+    newer.slice(0, 5).forEach((entry) => {
+      const item = el("li");
+      item.appendChild(setNameNode(entry.name, entry.url, "newer-link:" + entry.key));
+      item.appendChild(el("span", "o-meta", (entry.state ? entry.state + " · " : "") +
+        plural(entry.count, "stale row", "stale rows")));
+      list.appendChild(item);
+    });
+    if (newer.length > 5) list.appendChild(el("li", "more-sets", "and " + plural(newer.length - 5, "more set", "more sets")));
+    els.newer.appendChild(head);
+    els.newer.appendChild(list);
+  }
 
+  /* The counts are the chips' own (a row of badges above them said the same
+   * numbers); what is left is how far the check has got, at the end of the
+   * chips' line. */
+  function paintProgress(view, rows) {
     clear(els.progress);
     if (view.busy) {
       const spinner = el("span", "spinner");
@@ -637,7 +966,7 @@
       els.progress.appendChild(spinner);
       els.progress.appendChild(el("span", null, view.progress || "Checking versions…"));
     } else if (view.error) {
-      els.progress.appendChild(el("span", null, "Couldn't finish: " + view.error));
+      els.progress.appendChild(el("span", "warn", "Couldn't finish: " + view.error));
     } else {
       const totals = view.totals || {};
       let text = "Checked " + Number(totals.checked || 0).toLocaleString();
@@ -673,6 +1002,16 @@
 
     clear(els.checkOut);
     const remote = panel.remote;
+    /* What the check found, first in the rail once one is asked for. The
+     * section is never hidden: its answer is a live region, and one shown
+     * already filled is often not read out. Empty, it takes no room. */
+    const asked = remote.state === "busy" || remote.state === "error" || remote.state === "done";
+    setHidden(els.checkSec, false);
+    els.checkSec.className = "rail-sec" + (asked ? "" : " idle");
+    clear(els.checkHead);
+    els.checkHead.appendChild(document.createTextNode(
+      remote.state === "busy" ? "Checking on " : remote.state === "error" ? "Check on " : "Checked on "));
+    els.checkHead.appendChild(el("b", null, remote.instance || "the other instance"));
     if (remote.state === "busy") {
       const line = el("div", "progress");
       const spinner = el("span", "spinner");
@@ -683,7 +1022,10 @@
     } else if (remote.state === "error") {
       els.checkOut.appendChild(el("div", "warn", remote.message));
     } else if (remote.state === "done") {
+      /* A line naming one of the sets is said under that set instead. */
+      const placed = answersPlaced(view);
       (remote.lines || []).forEach((line) => {
+        if (placed && line.set) return;
         if (line.kind === "ok" || line.kind === "differs") {
           els.checkOut.appendChild(line.kind === "ok"
             ? markedLine("div", "ok", "✓", line.text)
@@ -693,6 +1035,8 @@
         els.checkOut.appendChild(el("div", line.kind === "state" ? "state" : line.kind === "warn" ? "warn" : line.kind === "note" ? "note" : "", line.text));
       });
     }
+    /* No heading over nothing: every line said under its set. */
+    setHidden(els.checkHead, !els.checkOut.children.length);
   }
 
   const CHIPS = [
@@ -711,8 +1055,15 @@
     const tally = {
       attention: c.stale + c.cant, stale: c.stale, cant: c.cant, batch: c.batch,
       same: c.same, current: c.current, all: rows.length, there: rows.filter(differsThere).length,
+      unplaced: rows.filter((row) => row.orderUnknown).length,
     };
-    const chips = CHIPS.filter((chip) => !chip.batchOnly || (view.batch && view.batch.included));
+    const chips = CHIPS.filter((chip) => !chip.batchOnly || checkedAsOne(view))
+      .map((chip) => (chip.id === "batch" && grouped(view) ? Object.assign({}, chip, { label: GROUP_WORDS.say }) : chip));
+    /* Sets checked together: the rows whose commit order can't be told,
+     * shown only while there are any, like Differs on. */
+    if (tally.unplaced) {
+      chips.splice(chips.length - 1, 0, { id: "unplaced", label: "Order unknown", className: "there" });
+    }
     /* After a check, the rows it differs on, just before All. */
     if (tally.there) {
       chips.splice(chips.length - 1, 0, {
@@ -720,7 +1071,8 @@
       });
     }
     chips.forEach((chip) => {
-      const node = button("chip" + (chip.className ? " " + chip.className : ""),
+      const tone = tally[chip.id] ? (chip.id === "stale" || chip.id === "cant" ? " c-" + chip.id : "") : " zero";
+      const node = button("chip" + (chip.className ? " " + chip.className : "") + tone,
         chip.label + " " + tally[chip.id].toLocaleString(), () => setFilter(chip.id));
       node.setAttribute("aria-pressed", filter === chip.id ? "true" : "false");
       els.chips.appendChild(remember(node, "chip:" + chip.id));
@@ -783,7 +1135,7 @@
     const card = sideCard(VERDICT_TONE[row.verdict] || "grey", panel.here, "this instance");
     const say = el("p", "say");
     if (row.explain != null) {
-      say.appendChild(el("span", "v " + (VERDICT_TONE[row.verdict] || "grey"), (VERDICT_SAY[row.verdict] || row.verdict) + "."));
+      say.appendChild(el("span", "v " + (VERDICT_TONE[row.verdict] || "grey"), (sayWord(row.verdict) || row.verdict) + "."));
       say.appendChild(document.createTextNode(" " + str(row.explain)));
     } else {
       say.appendChild(document.createTextNode(str(row.text)));
@@ -844,7 +1196,7 @@
 
   function thereBadge(answer) {
     const kind = THERE_WORDS[answer.kind] ? answer.kind : "cant";
-    const badge = el("span", "badge b-there" + thereTone(kind), THERE_WORDS[kind]);
+    const badge = el("span", "badge b-there" + thereTone(kind), thereWord(kind));
     badge.title = str(answer.text);
     return badge;
   }
@@ -885,7 +1237,10 @@
      * set name to copy it would fold the row. */
     const head = el("div", "row-head");
     const top = el("div", "row-top");
-    top.appendChild(el("span", "r-type", row.type || ""));
+    const type = el("span", "r-type", row.type || "");
+    /* Cut short past 220 px; the whole type on hover, as the name's. */
+    if (row.type) type.title = str(row.type);
+    top.appendChild(type);
     const name = el("span", "r-name", row.target || row.name);
     name.title = row.name;
     /* Opened, the set and copy move into this instance's card. */
@@ -894,7 +1249,7 @@
     top.appendChild(name);
     top.appendChild(el("span", "r-action", row.action || ""));
     const badges = el("span", "badges");
-    badges.appendChild(el("span", "badge b-" + row.verdict, BADGE_WORDS[row.verdict] || row.verdict));
+    badges.appendChild(el("span", "badge b-" + row.verdict, badgeWord(row.verdict) || row.verdict));
     const answer = remoteAnswer(row);
     if (answer) badges.appendChild(thereBadge(answer));
     else if (notCompared(row)) badges.appendChild(notComparedBadge(row));
@@ -974,6 +1329,8 @@
         els.rows.appendChild(el("div", "empty", "Checking…"));
       } else if (view.batch && !view.batch.included) {
         els.rows.appendChild(el("div", "empty", "This set holds no updates itself. Include its child sets to check the batch."));
+      } else if (groupOn(view)) {
+        els.rows.appendChild(el("div", "empty", "These sets hold no updates."));
       } else {
         els.rows.appendChild(el("div", "empty", "This set holds no updates."));
       }
@@ -1004,7 +1361,7 @@
     setHidden(els.continueButton, !view.canContinue);
     setDisabled(els.continueButton, Boolean(view.busy));
     setHidden(els.copyButton, Boolean(view.retrieved));
-    setDisabled(els.copyButton, Boolean(view.busy) || !view.subject);
+    setDisabled(els.copyButton, Boolean(view.busy) || !(view.subject || groupOn(view)));
   }
 
   function paint() {
@@ -1022,20 +1379,29 @@
     ]);
     const rows = view.rows || [];
     const filter = activeFilter(rows);
-    const local = !view.retrieved && Boolean(view.subject);
+    const local = !view.retrieved && (Boolean(view.subject) || groupOn(view));
     paintHeader(view);
     paintBanners(view);
     paintBatch(local ? view : {});
-    setHidden(els.summary, !local);
+    paintGroup(local ? view : {});
+    /* The rail scrolls on its own only while sets are checked together:
+     * beside the rows, or above them held to 40% in a narrow window. */
+    els.body.className = "body" + (local && groupOn(view) ? " with-rail" : "");
+    els.rail.setAttribute("aria-label", checkedAsOne(view) ? "About these sets" : "About this set");
+    setHidden(els.bar, !local);
     setHidden(els.check, !local);
     setHidden(els.chips, !local || !rows.length);
+    paintNewer(local ? rows : []);
     if (local) {
-      paintSummary(view, rows);
+      paintProgress(view, rows);
       paintCheck(view);
       paintChips(view, rows, filter);
+    } else {
+      setHidden(els.checkSec, true);
     }
     paintRows(view, rows, filter);
     paintFooter(view);
+    layout();
     if (focusKey && panel.focusables.has(focusKey)) {
       const target = panel.focusables.get(focusKey);
       if (target !== focused && !target.hidden && !target.disabled && isFn(target.focus)) target.focus();
@@ -1044,6 +1410,24 @@
        * focus inside the panel rather than letting it fall to the page. */
       els.closeButton.focus();
     }
+  }
+
+  /* What hangs on drawn sizes, after each paint and on a resize: the rail is
+   * a tab stop only while it has something to scroll, and a row focused
+   * from the keyboard scrolls clear of the pinned filter line however many
+   * lines that wraps to. */
+  function layout() {
+    if (!els) return;
+    const rail = els.rail;
+    if (Number(rail.scrollHeight) > Number(rail.clientHeight) + 1) rail.setAttribute("tabindex", "0");
+    else rail.removeAttribute("tabindex");
+    if (els.body.style) els.body.style.scrollPaddingTop = ((Number(els.bar.offsetHeight) || 0) + 8) + "px";
+  }
+
+  /* An answer from Check on goes to the rail, which may be scrolled away
+   * from it: bring it into view, in whichever part scrolls. */
+  function revealCheck() {
+    if (els && isFn(els.checkSec.scrollIntoView)) els.checkSec.scrollIntoView({ block: "nearest" });
   }
 
   function setFilter(id) {
@@ -1088,36 +1472,19 @@
     section.setAttribute("aria-labelledby", TITLE_ID);
 
     const header = el("header", "header");
-    const heading = el("div", "heading");
+    const top = el("div", "head-top");
     const title = el("h2", "", "Update Set Lens");
     title.id = TITLE_ID;
-    heading.appendChild(title);
+    top.appendChild(title);
     const subtitle = el("p", "subtitle");
-    heading.appendChild(subtitle);
     const closeButton = button("close", "✕ Esc", () => userClose());
     closeButton.setAttribute("aria-label", "Close");
     closeButton.snhFocusKey = "close";
-    header.appendChild(heading);
-    header.appendChild(closeButton);
-    section.appendChild(header);
 
-    const banners = el("div", "banners");
-    section.appendChild(banners);
-    const batch = el("div", null);
-    section.appendChild(batch);
-
-    const summary = el("div", "summary");
-    const sumMain = el("div", "sum-main");
-    const sumNewer = el("div", "sum-newer");
-    const progress = el("div", "progress");
-    progress.setAttribute("role", "status");
-    progress.setAttribute("aria-live", "polite");
-    summary.appendChild(sumMain);
-    summary.appendChild(sumNewer);
-    summary.appendChild(progress);
-    section.appendChild(summary);
-
-    /* U5: right under the summary. */
+    /* Check on sits in the header beside the title, always in view; what it
+     * finds goes first in the rail. (It sat under the summary, U5, where its
+     * answer, a line a set, stood above the rows; then at the header's right
+     * end, where on a wide screen it was easy to miss.) */
     const check = el("div", "check");
     const checkRow = el("div", "check-row");
     const selectLabel = el("label", null, "Check on");
@@ -1130,7 +1497,7 @@
       forgetRemote();
       paint();
     });
-    const checkButton = button("btn", "Check", () => startCheck());
+    const checkButton = button("btn go", "Check", () => startCheck());
     checkButton.snhFocusKey = "check";
     checkRow.appendChild(selectLabel);
     checkRow.appendChild(select);
@@ -1140,22 +1507,56 @@
     checkOut.setAttribute("aria-live", "polite");
     check.appendChild(checkRow);
     check.appendChild(checkHint);
-    check.appendChild(checkOut);
-    section.appendChild(check);
+    top.appendChild(check);
+    top.appendChild(closeButton);
+    header.appendChild(top);
+    header.appendChild(subtitle);
+    section.appendChild(header);
 
+    /* The rail: banners, the tick boxes, what the check found, the commit
+     * order and newer work. Then the main part: filters and rows. */
+    const body = el("div", "body");
+    const rail = el("aside", "rail");
+    const main = el("div", "main");
+    body.appendChild(rail);
+    body.appendChild(main);
+    section.appendChild(body);
+
+    const banners = el("div", "banners");
+    rail.appendChild(banners);
+    const batch = el("div", null);
+    rail.appendChild(batch);
+    const storyTick = el("div", null);
+    rail.appendChild(storyTick);
+    const checkSec = el("div", "rail-sec");
+    const checkHead = el("div", "rail-head");
+    checkSec.appendChild(checkHead);
+    checkSec.appendChild(checkOut);
+    rail.appendChild(checkSec);
+    const group = el("div", null);
+    rail.appendChild(group);
+    const newer = el("div", "rail-sec");
+    rail.appendChild(newer);
+
+    const bar = el("div", "bar");
     const chips = el("div", "chips");
     chips.setAttribute("role", "group");
     chips.setAttribute("aria-label", "Filter rows");
-    section.appendChild(chips);
+    const progress = el("div", "progress");
+    progress.setAttribute("role", "status");
+    progress.setAttribute("aria-live", "polite");
+    bar.appendChild(chips);
+    bar.appendChild(progress);
+    main.appendChild(bar);
 
     const rows = el("div", "rows");
-    section.appendChild(rows);
+    main.appendChild(rows);
 
     const footer = el("footer", "footer");
     footer.appendChild(el("span", "grow", "Only captured changes are compared. Read-only: Update Set Lens never changes a set."));
     const copyButton = button("btn", "Copy summary", () => copyCounts());
     copyButton.snhFocusKey = "copy";
-    const continueButton = button("btn pink", "Check the next 2,000", () => {
+    const continueButton = button("btn", "Check the next 2,000", () => {
       forgetRemote();
       if (isFn(callbacks.onContinue)) callbacks.onContinue();
       paint();
@@ -1178,8 +1579,8 @@
     shadow.appendChild(overlay);
 
     els = {
-      overlay, section, subtitle, banners, batch, summary, sumMain, sumNewer, progress,
-      check, checkRow, select, checkButton, checkHint, checkOut, chips, rows, footer,
+      overlay, section, subtitle, body, rail, banners, batch, storyTick, group, newer, bar, progress,
+      check, checkRow, select, checkButton, checkHint, checkSec, checkHead, checkOut, chips, rows, footer,
       copyButton, continueButton, footerClose, closeButton, live,
     };
   }
@@ -1209,6 +1610,7 @@
     panel.remote = { state: "busy", instance: entry.label || origin, message: "" };
     if (panel.filter === "there") panel.filter = null;
     paint();
+    revealCheck();
     callbacks.onCheckRemote(origin, panel.remoteToken);
   }
 
@@ -1225,6 +1627,10 @@
       window.removeEventListener("keydown", keydownHandler, true);
     }
     keydownHandler = null;
+    if (resizeHandler && typeof window === "object" && window && isFn(window.removeEventListener)) {
+      window.removeEventListener("resize", resizeHandler);
+    }
+    resizeHandler = null;
     clearTimeout(copyTimer);
     copyTimer = null;
     clearTimeout(noteTimer);
@@ -1248,7 +1654,7 @@
   /*
    * open({ view, origins, here, callbacks, opener })
    *   here: this instance's name, for the heading of its card
-   *   callbacks: onToggleBatch(on), onContinue(), onCheckRemote(origin, token),
+   *   callbacks: onToggleBatch(on), onToggleStory(on), onContinue(), onCheckRemote(origin, token),
    *   onOpenUrl(url), onOpenRecord(updateName), onOpenVersionLens(updateName)
    *   and onOpenRemote({ origin, table, sysId } | { origin, name }), the last
    *   three -> Promise<{ ok, message }>, onCopy(text) -> Promise<boolean>,
@@ -1300,8 +1706,12 @@
       if (isFn(event.preventDefault)) event.preventDefault();
       focusable[next].focus();
     };
+    /* A new window size can make the rail scroll, or stop, and rewrap the
+     * filter line. */
+    resizeHandler = () => layout();
     if (typeof window === "object" && window && isFn(window.addEventListener)) {
       window.addEventListener("keydown", keydownHandler, true);
+      window.addEventListener("resize", resizeHandler);
     }
     if (isFn(els.closeButton.focus)) els.closeButton.focus();
   }
@@ -1329,6 +1739,13 @@
     if (remote.state === "busy" && panel.remote.state !== "busy") return;
     panel.remote = Object.assign({ instance: panel.remote.instance }, remote);
     paint();
+    if (remote.state === "error") revealCheck();
+    /* Each set's answer went under its name, in a list that is not a live
+     * region: say once where to find them. */
+    if (remote.state === "done" && answersPlaced(panel.view || {}) && els && els.live) {
+      els.live.textContent = "Each set's answer on " + (panel.remote.instance || "the other instance") +
+        " is under its name in the list of sets.";
+    }
   }
 
   globalThis.SNUpdateSetLensUI = {

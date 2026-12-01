@@ -40,7 +40,7 @@ const ALLOWED = [
   { file: "impersonate_ui.js", hex: "#2a0d1a", where: ".row:hover .row-go", why: "dark text on a row's Impersonate, filled while the row is hovered or focused" },
   { file: "impersonate_ui.js", hex: "#2a0d1a", where: ".confirm-actions .go", why: "dark text on the pink confirm button" },
   { file: "record_search_ui.js", hex: "#2a0d1a", where: ".search-btn", why: "dark text on the pink Search button" },
-  { file: "update_set_lens_ui.js", hex: "#2a0d1a", where: ".btn.pink", why: "dark text on the pink button" },
+  { file: "update_set_lens_ui.js", hex: "#0d2a27", where: ".btn.go", why: "dark text on the teal Check button" },
   { file: "version_lens_ui.js", hex: "#2a0d1a", where: ".btn.pink", why: "dark text on the pink button" },
   // Decorative marks, not text.
   { file: "translation_lens_ui.js", hex: "#4d4d68", where: ".subtitle .sep", why: "separator dot between subtitle facts" },

@@ -330,17 +330,20 @@ test("hostile names and set names render as text", () => {
  * Filters, counts and paging (U2, U3)
  * ------------------------------------------------------------------ */
 
-test("it opens on Needs attention, the badges count every row, and a badge filters to its rows", () => {
+test("it opens on Needs attention, the chips count every row, and a chip filters to its rows", () => {
   const harness = load();
   const rows = [row("current"), row("stale"), row("same"), row("cant"), row("current")];
   const shadow = open(harness, view(rows));
   assert.strictEqual(visibleRows(shadow).length, 2, "Stale and Can't tell only");
   assert.strictEqual(chip(shadow, "Needs attention").getAttribute("aria-pressed"), "true");
-  const badges = byClass(shadow, "sum-badge").map((node) => node.textContent);
-  assert.deepStrictEqual(badges, ["1 stale", "1 can't tell", "1 same content", "2 current"]);
+  assert.deepStrictEqual(byClass(shadow, "chip").map((node) => node.textContent),
+    ["Needs attention 2", "Stale 1", "Can't tell 1", "Same content 1", "Current 2", "All 5"]);
+  /* The chips carry the counts: no row of badges above them says them again. */
+  assert.strictEqual(byClass(shadow, "sum-badge").length, 0);
+  assert.ok(!harness.text().includes("Before promoting"));
   /* Stale sorts first, then Can't tell. */
   assert.deepStrictEqual(visibleRows(shadow).map((node) => byClass(node, "badge")[0].textContent), ["STALE", "CAN'T TELL"]);
-  byClass(shadow, "sum-badge").find((node) => node.textContent === "2 current").click();
+  chip(shadow, "Current").click();
   assert.strictEqual(visibleRows(shadow).length, 2);
   assert.ok(visibleRows(shadow).every((node) => byClass(node, "badge")[0].textContent === "CURRENT"));
   assert.strictEqual(chip(shadow, "Current").getAttribute("aria-pressed"), "true");
@@ -348,12 +351,24 @@ test("it opens on Needs attention, the badges count every row, and a badge filte
   assert.strictEqual(visibleRows(shadow).length, 5);
 });
 
-test("with nothing needing attention it opens on All, and a zero badge is dimmed", () => {
+test("the Stale and Can't tell chips take their badge's colour while there are any, and a chip counting none is dimmed", () => {
+  const harness = load();
+  let shadow = open(harness, view([row("stale"), row("cant"), row("current")]));
+  assert.ok(hasClass(chip(shadow, "Stale"), "c-stale"));
+  assert.ok(hasClass(chip(shadow, "Can't tell"), "c-cant"));
+  assert.ok(hasClass(chip(shadow, "Same content"), "zero"));
+  assert.ok(!hasClass(chip(shadow, "Current"), "zero") && !hasClass(chip(shadow, "Current"), "c-stale"));
+  harness.ui.update(view([row("current")]));
+  shadow = harness.shadow();
+  assert.ok(hasClass(chip(shadow, "Stale"), "zero") && !hasClass(chip(shadow, "Stale"), "c-stale"), "none: dimmed, not pink");
+});
+
+test("with nothing needing attention it opens on All, and a chip counting none is dimmed", () => {
   const harness = load();
   const shadow = open(harness, view([row("current"), row("same")]));
   assert.strictEqual(visibleRows(shadow).length, 2);
   assert.strictEqual(chip(shadow, "All").getAttribute("aria-pressed"), "true");
-  assert.ok(hasClass(byClass(shadow, "sum-badge")[0], "zero"));
+  assert.ok(hasClass(chip(shadow, "Stale"), "zero"));
 });
 
 test("rows are drawn 100 at a time, and the filters count every checked row", () => {
@@ -1142,7 +1157,7 @@ test("a retrieved set that is not committed shows its state and links, and no ve
   assert.ok(harness.text().includes("Not committed on this instance; ServiceNow's Preview checks it here."));
   assert.ok(harness.text().includes("Its updates aren't applied here, so there's nothing to call stale."));
   assert.ok(harness.text().includes("retrieved set · Previewed · loaded 27 Oct 2026 from example source"));
-  assert.strictEqual(byClass(shadow, "summary")[0].hidden, true);
+  assert.strictEqual(byClass(shadow, "bar")[0].hidden, true);
   assert.strictEqual(byClass(shadow, "check")[0].hidden, true);
   buttons(shadow, "Open preview problems")[0].click();
   assert.strictEqual(opened.length, 1);
@@ -1182,4 +1197,1102 @@ test("banners render as text with their links", () => {
   buttons(shadow, "Open retrieved set")[0].click();
   assert.deepStrictEqual(opened, [ORIGIN + "/sys_remote_update_set.do?sys_id=4"]);
   void plain;
+});
+
+/* ------------------------------------------------------------------ *
+ * Sets checked together: one story's separate sets
+ * ------------------------------------------------------------------ */
+
+const GID = (n) => String(n).padStart(32, "0");
+const GSETS = [
+  { sysId: GID(11), name: "Team_V1", stateLabel: "Complete", createdOn: "1 Oct 2026", isDefault: false },
+  { sysId: GID(12), name: "Team_V2", stateLabel: "Complete", createdOn: "3 Oct 2026", isDefault: false },
+  { sysId: GID(13), name: "Team_V3", stateLabel: "In progress", createdOn: "5 Oct 2026", isDefault: false },
+];
+
+/* V1 holds a record's newest version that V2 also changed: V2 goes first. */
+function reordered(extra) {
+  return Object.assign({
+    sets: [
+      Object.assign({}, GSETS[1], { after: [], held: 0 }),
+      Object.assign({}, GSETS[0], { after: [{ sysId: GID(12), name: "Team_V2", records: 1 }], held: 1 }),
+      Object.assign({}, GSETS[2], {
+        after: [{ sysId: GID(11), name: "Team_V1", records: 2 }, { sysId: GID(12), name: "Team_V2", records: 1 }],
+        held: 2,
+      }),
+    ],
+    rules: 2,
+    records: 3,
+    matchesCreation: false,
+    against: [{ firstId: GID(12), first: "Team_V2", thenId: GID(11), then: "Team_V1", records: 1 }],
+    cycle: null,
+    soFar: false,
+  }, extra);
+}
+
+function groupView(rows, order, extra) {
+  return view(rows, Object.assign({
+    subject: null,
+    unit: "group",
+    group: { story: "STRY0000101", included: true, fixed: true, more: false, others: 3, sets: GSETS, order },
+  }, extra));
+}
+
+const orderText = (shadow) => {
+  const block = byClass(shadow, "order")[0];
+  return block ? block.textContent : "";
+};
+
+test("sets checked together: the story heads the panel, the commit order is listed, and a sibling's row is in these sets", () => {
+  const harness = load();
+  const sibling = row("batch", { childSet: "Team_V1", text: "Newer version is in “Team_V3”, one of the sets checked together" });
+  const shadow = open(harness, groupView([sibling, row("current", { childSet: "Team_V3" })], reordered()));
+  assert.strictEqual(byClass(shadow, "subtitle")[0].textContent, "STRY0000101 · 3 update sets checked together · 2 updates");
+  const text = orderText(shadow);
+  assert.ok(text.startsWith("Commit in this order"));
+  assert.ok(text.includes("Not the order they were created in: commit 2 after 1."), "by number in the list, never by name");
+  assert.ok(!harness.text().includes("Nothing needs attention"), "an order to change is something to look at");
+  const items = findAll(byClass(shadow, "order-list")[0], (node) => node.tagName === "LI");
+  assert.deepStrictEqual(items.map((item) => byClass(item, "o-name")[0].textContent), ["Team_V2", "Team_V1", "Team_V3"]);
+  const late = byClass(items[1], "o-after")[0];
+  assert.strictEqual(late.textContent, "After 1: it holds the newer version of 1 record that set also changed.");
+  assert.ok(hasClass(late, "warn"), "the move creation order gets wrong is amber");
+  const right = byClass(items[2], "o-after")[0];
+  assert.strictEqual(right.textContent, "After 1 and 2: it holds the newer version of 2 records those sets also changed.",
+    "sets it follows by their number, records counted once");
+  assert.ok(!hasClass(right, "warn"), "one creation order already gets right is not");
+  assert.ok(byClass(items[2], "o-meta")[0].textContent.startsWith("In progress · created 5 Oct 2026"));
+  assert.ok(findAll(shadow, (node) => hasClass(node, "badge") && node.textContent === "IN THESE SETS").length);
+  assert.strictEqual(chip(shadow, "In these sets").textContent, "In these sets 1", "the sibling chip says these sets");
+  assert.ok(!byClass(shadow, "check")[0].hidden, "Check on works for sets checked together");
+  assert.ok(!findAll(shadow, (node) => node.tagName === "INPUT" && node.getAttribute("type") === "checkbox").length,
+    "picked in the palette: nothing to untick");
+});
+
+test("the commit order line: creation order works, no order needed, no order works, and so far", () => {
+  const harness = load();
+  const rows = [row("current", { childSet: "Team_V1" })];
+  const shadow = open(harness, groupView(rows, reordered({ matchesCreation: true, against: [] })));
+  assert.ok(orderText(shadow).includes("Commit them in the order they were created."));
+  assert.ok(byClass(shadow, "order-status")[0] && hasClass(byClass(shadow, "order-status")[0], "ok"));
+  assert.ok(harness.text().includes("Nothing needs attention before promoting."));
+
+  harness.ui.update(groupView(rows, reordered({ rules: 0, records: 0, matchesCreation: true, against: [],
+    sets: GSETS.map((set) => Object.assign({}, set, { after: [] })) })));
+  assert.ok(orderText(harness.shadow()).startsWith("Sets checked together"));
+  assert.ok(orderText(harness.shadow()).includes("No record is changed by two of these sets with different content, so the order doesn't matter."));
+
+  harness.ui.update(groupView(rows, reordered({ matchesCreation: false, against: [], cycle: ["Team_V1", "Team_V2"],
+    cycleIds: [GID(11), GID(12)] })));
+  assert.ok(orderText(harness.shadow()).includes("No order works for sets 1 and 2: each holds the newest version of a record " +
+    "the other also changed. Make them one batch: ServiceNow then commits only the newest version of each record."));
+  assert.ok(orderText(harness.shadow()).startsWith("Sets checked together"), "no \"Commit in this order\" above an order that can't work");
+  assert.ok(!harness.text().includes("Nothing needs attention"), "sets no order can place need attention");
+
+  harness.ui.update(groupView(rows, reordered({ soFar: true })));
+  assert.ok(orderText(harness.shadow()).includes("So far: Not the order they were created in"));
+
+  /* Records two sets changed whose order can't be told: amber, and never
+   * "doesn't matter" or a tick. */
+  harness.ui.update(groupView(rows, reordered({ rules: 0, records: 0, unplaced: 2, matchesCreation: true, against: [],
+    sets: GSETS.map((set) => Object.assign({}, set, { after: [] })) })));
+  let text = orderText(harness.shadow());
+  assert.ok(text.includes("2 records were changed differently by two of these sets, and which set should go last for them " +
+    "can't be told here. Show them"));
+  assert.ok(!text.includes("doesn't matter") && !text.includes("✓"));
+  assert.ok(!harness.text().includes("Nothing needs attention"));
+  harness.ui.update(groupView(rows, reordered({ unplaced: 1, matchesCreation: true, against: [] })));
+  text = orderText(harness.shadow());
+  assert.ok(text.includes("Where the order is known, commit them in the order they were created."));
+  assert.ok(!text.includes("✓"));
+
+  /* Sets committed here from elsewhere: the order is the order they ran here. */
+  harness.ui.update(groupView(rows, reordered({ matchesCreation: true, against: [],
+    sets: reordered().sets.map((set) => Object.assign({}, set, { arrived: true })) })));
+  assert.ok(orderText(harness.shadow()).includes("Read the order on the instance where the work was done."));
+  assert.ok(!orderText(harness.shadow()).includes("created 1 Oct 2026"), "no dates while creation order works");
+
+  harness.ui.update(groupView(rows, null, { phase: "running", busy: true }));
+  assert.ok(orderText(harness.shadow()).startsWith("Sets checked together"), "before the run ends, the sets oldest first");
+  assert.ok(!byClass(harness.shadow(), "order-status").length);
+});
+
+test("a set named for a story offers its other sets behind a tick box", () => {
+  const harness = load();
+  const toggled = [];
+  const single = (others, included) => view([row("stale")], {
+    unit: included ? "group" : "set",
+    group: { story: "STRY0000101", included, fixed: false, more: false, others, sets: GSETS, order: null },
+  });
+  const shadow = open(harness, single(2, false), { onToggleStory: (on) => toggled.push(on) });
+  const box = findAll(shadow, (node) => node.tagName === "INPUT" && node.getAttribute("type") === "checkbox")[0];
+  assert.strictEqual(box.checked, false);
+  assert.ok(harness.text().includes("Also check the 2 other sets for STRY0000101"));
+  assert.strictEqual(orderText(shadow), "", "no order until they are checked together");
+  box.checked = true;
+  box.fire("change");
+  assert.deepStrictEqual(toggled, [true]);
+  harness.ui.update(single(1, false));
+  assert.ok(harness.text().includes("Also check the other set for STRY0000101"));
+  harness.ui.update(single(2, true));
+  assert.ok(orderText(harness.shadow()).startsWith("Sets checked together"));
+});
+
+test("records whose order can't be told: the amber line's Show them and the Order unknown chip list just their rows", () => {
+  const harness = load();
+  const note = "which of these sets should go last for it can't be told: this set's version was backed out here";
+  const unknownA = row("batch", { childSet: "Team_V2", orderUnknown: true, notes: [note] });
+  const unknownB = row("current", { childSet: "Team_V1", orderUnknown: true, notes: [note] });
+  const plainRow = row("current", { childSet: "Team_V3" });
+  const shadow = open(harness, groupView([unknownA, unknownB, plainRow], reordered({ rules: 0, records: 0, unplaced: 1,
+    matchesCreation: true, against: [], sets: GSETS.map((set) => Object.assign({}, set, { after: [] })) })));
+  assert.ok(orderText(shadow).includes("1 record was changed differently by two of these sets, and which set should go last for it " +
+    "can't be told here. Show it"));
+  assert.ok(chip(shadow, "Order unknown"), "a chip while there are any");
+  assert.strictEqual(chip(shadow, "Order unknown").textContent, "Order unknown 2");
+  buttons(shadow, "Show it")[0].click();
+  const shown = visibleRows(harness.shadow()).map((node) => byClass(node, "r-name")[0].textContent.replace(/in .*$/, ""));
+  assert.deepStrictEqual(shown.sort(), [unknownA.target, unknownB.target].sort());
+  assert.strictEqual(chip(harness.shadow(), "Order unknown").getAttribute("aria-pressed"), "true");
+  /* Opened, the row's card says why. */
+  headOf(visibleRows(harness.shadow())[0]).click();
+  assert.ok(harness.text().includes(note));
+  /* Gone once nothing is unplaced, and the filter lapses with it. */
+  harness.ui.update(groupView([plainRow], reordered({ matchesCreation: true, against: [] })));
+  assert.ok(!chip(harness.shadow(), "Order unknown"));
+  assert.strictEqual(visibleRows(harness.shadow()).length, 1);
+});
+
+test("unticking the story while a check runs drops that check's late answer", () => {
+  const harness = load();
+  const there = "https://exampletest.service-now.com";
+  const sibling = row("batch", { childSet: "Team_V1" });
+  const toggled = [];
+  const shadow = open(harness, groupView([sibling], reordered(), {
+    subject: view([]).subject,
+    group: { story: "STRY0000101", included: true, fixed: false, more: false, others: 2, sets: GSETS, order: reordered() },
+  }), { onCheckRemote: () => {}, onToggleStory: (on) => toggled.push(on) }, { origins: [{ origin: there, label: "exampletest" }] });
+  buttons(shadow, "Check")[0].click();
+  const box = findAll(shadow, (node) => node.tagName === "INPUT" && node.getAttribute("type") === "checkbox")[0];
+  box.checked = false;
+  box.fire("change");
+  assert.deepStrictEqual(toggled, [false]);
+  harness.ui.showRemote({
+    state: "done",
+    lines: [{ kind: "ok", text: "exampletest matches." }],
+    perRow: { [sibling.key]: { kind: "other", text: "On exampletest: runs another version" } },
+    counts: {},
+  }, 1);
+  assert.ok(!byClass(harness.shadow(), "b-there").length, "the answer for the old scope is dropped");
+  assert.ok(!harness.text().includes("exampletest matches."));
+});
+
+test("the copy summary of sets checked together holds counts and the order's outcome, no names", async () => {
+  const harness = load();
+  const copied = [];
+  const shadow = open(harness, groupView([row("batch", { childSet: "Team_V1" }), row("current", { childSet: "Team_V3" })], reordered()),
+    { onCopy: async (text) => { copied.push(text); return true; } });
+  buttons(shadow, "Copy summary")[0].click();
+  await flush();
+  assert.strictEqual(copied[0], "Update Set Lens: a group of 3 update sets checked together.\nChecked 2 of 2 updates.\n" +
+    "Stale 0, can't tell 0, in these sets 1, same content 0, current 1.\n" +
+    "Commit order: differs from creation order for 1 pair of sets.");
+  assert.doesNotMatch(copied[0], /Team_|STRY|Utility|sys_script_include|https?:|service-now|[0-9a-f]{32}/);
+});
+
+/* The palette's list of sets lives in content.js; it is lifted out by its
+ * anchors and run against the same shim. */
+const CONTENT_SOURCE = fs.readFileSync(path.join(root, "content.js"), "utf8").replace(/\r\n/g, "\n");
+
+function loadChooser() {
+  const dom = createDom();
+  const start = CONTENT_SOURCE.indexOf("/* Every listed set has a tick box");
+  const end = CONTENT_SOURCE.indexOf("async function runUpdateSetLensInput(", start);
+  assert.ok(start >= 0 && end > start, "the chooser's source block moved");
+  const chooser = dom.document.createElement("div");
+  dom.document.documentElement.appendChild(chooser);
+  const input = dom.document.createElement("input");
+  dom.document.documentElement.appendChild(input);
+  const state = { chooser, hint: dom.document.createElement("div"), input, keydown: () => {}, typed: null };
+  const started = [];
+  let closed = 0;
+  const show = new Function(
+    "document", "updateSetChooser", "closePalette", "startUpdateSetLens", "updateSetChoiceMeta",
+    CONTENT_SOURCE.slice(start, end) + "\nreturn showUpdateSetChoices;"
+  )(dom.document, state, () => { closed += 1; }, (resolution) => started.push(resolution), (set) => set.stateLabel || "");
+  return { show, chooser, state, started, closed: () => closed };
+}
+
+test("the palette lists a story's sets with tick boxes: its live ones ticked, checked together from one button", () => {
+  const chooser = loadChooser();
+  const set = (n, name, stateLabel) => ({ sysId: GID(n), name, stateLabel, isDefault: false });
+  const sets = [set(14, "Team_old", "Ignore"), set(11, "Team_V1", "Complete"), set(12, "Team_V2", "Complete"), set(13, "Team_V3", "In progress")];
+  chooser.show({ kind: "story", typed: "stry0000101", story: "STRY0000101", sets, preselected: [GID(11), GID(12), GID(13)], more: false });
+  const boxes = findAll(chooser.chooser, (node) => node.tagName === "INPUT");
+  assert.deepStrictEqual(boxes.map((box) => box.checked), [false, true, true, true]);
+  assert.strictEqual(boxes[1].getAttribute("aria-label"), "Include “Team_V1”");
+  const together = byClass(chooser.chooser, "usl-together")[0];
+  assert.strictEqual(together.textContent, "Check the 3 ticked sets together");
+  assert.ok(chooser.chooser.textContent.startsWith("4 sets for STRY0000101, oldest first."));
+
+  boxes[2].checked = false;
+  boxes[2].fire("change");
+  boxes[3].checked = false;
+  boxes[3].fire("change");
+  assert.strictEqual(together.textContent, "Tick two or more sets to check them together");
+  assert.strictEqual(together.disabled, true);
+  together.click();
+  assert.strictEqual(chooser.started.length, 0, "one ticked set is not a group");
+
+  boxes[3].checked = true;
+  boxes[3].fire("change");
+  assert.strictEqual(together.textContent, "Check the 2 ticked sets together");
+  together.click();
+  assert.strictEqual(chooser.closed(), 1);
+  assert.deepStrictEqual(plain(chooser.started), [{ kind: "group", sets: [sets[1], sets[3]], story: "STRY0000101" }]);
+
+  /* A name still opens that one set alone. */
+  const option = byClass(chooser.chooser, "usl-option")[2];
+  option.click();
+  assert.deepStrictEqual(plain(chooser.started[1]), { kind: "set", set: sets[2] });
+  assert.ok(hasClass(chooser.chooser, "story"), "a story's list is the taller one");
+});
+
+test("the palette list moves by arrow keys along a column and across a row; Enter ticks a box", () => {
+  const chooser = loadChooser();
+  const sets = [1, 2, 3].map((n) => ({ sysId: GID(30 + n), name: "Set " + n, stateLabel: "Complete" }));
+  chooser.show({ kind: "story", typed: "stry0000303", story: "STRY0000303", sets, preselected: sets.map((set) => set.sysId), more: false });
+  const options = byClass(chooser.chooser, "usl-option");
+  const boxes = findAll(chooser.chooser, (node) => node.tagName === "INPUT");
+  const together = byClass(chooser.chooser, "usl-together")[0];
+  const key = (node, name) => node.onkeydown({ key: name, preventDefault() {}, stopPropagation() {} });
+  const reset = () => [].concat(options, boxes, [together, chooser.state.input]).forEach((node) => { node.focused = 0; });
+
+  options[0].focus();
+  reset();
+  key(options[0], "ArrowDown");
+  assert.strictEqual(options[1].focused, 1, "Down moves along the names");
+  reset();
+  key(options[1], "ArrowLeft");
+  assert.strictEqual(boxes[1].focused, 1, "Left crosses to the row's tick box");
+  reset();
+  key(boxes[1], "ArrowUp");
+  assert.strictEqual(boxes[0].focused, 1, "Up moves along the tick boxes");
+  reset();
+  key(boxes[0], "ArrowRight");
+  assert.strictEqual(options[0].focused, 1, "Right crosses back to the name");
+  reset();
+  key(options[0], "ArrowUp");
+  assert.strictEqual(chooser.state.input.focused, 1, "Up from the first row returns to the input");
+  reset();
+  key(options[2], "ArrowDown");
+  assert.strictEqual(together.focused, 1, "Down from the last name reaches the button");
+  reset();
+  key(together, "ArrowUp");
+  assert.strictEqual(options[2].focused, 1);
+
+  /* Enter on a box ticks it (the shim's click does not toggle, so the change
+   * is fired the way Chrome fires it after a click). */
+  let clicked = 0;
+  boxes[2].addEventListener("click", () => { clicked += 1; boxes[2].checked = !boxes[2].checked; boxes[2].fire("change"); });
+  key(boxes[2], "Enter");
+  assert.strictEqual(clicked, 1);
+  assert.strictEqual(together.textContent, "Check the 2 ticked sets together");
+});
+
+test("a name search's list starts with nothing ticked, and two ticked sets check together with no story", () => {
+  const chooser = loadChooser();
+  const sets = [{ sysId: GID(21), name: "Approval fix", stateLabel: "Complete" }, { sysId: GID(22), name: "Approval fix 2", stateLabel: "Complete" }];
+  chooser.show({ kind: "suggest", typed: "approval", sets, more: false });
+  const boxes = findAll(chooser.chooser, (node) => node.tagName === "INPUT");
+  assert.deepStrictEqual(boxes.map((box) => box.checked), [false, false]);
+  boxes.forEach((box) => { box.checked = true; box.fire("change"); });
+  byClass(chooser.chooser, "usl-together")[0].click();
+  assert.deepStrictEqual(plain(chooser.started), [{ kind: "group", sets, story: "" }]);
+});
+
+/* The input row as the palette mounts it, from the chooser's mount through
+ * the typed lookup, with the engine's lookup answered by the test. */
+function loadInputRow() {
+  const dom = createDom();
+  const start = CONTENT_SOURCE.indexOf("/* U1: when a name matches several sets");
+  const end = CONTENT_SOURCE.indexOf("async function loadUpdateSetCheckOrigins(", start);
+  assert.ok(start >= 0 && end > start, "the input row's source block moved");
+  const timers = [];
+  const asked = [];
+  const started = [];
+  const toasts = [];
+  let closed = 0;
+  let hidden = 0;
+  const engine = {
+    resolveUpdateSetInput(text, ctx) {
+      let answer;
+      const promise = new Promise((resolve) => { answer = resolve; });
+      asked.push({ text, answer, ctx });
+      return promise;
+    },
+  };
+  const api = new Function(
+    "document", "updateSetChooser", "closePalette", "startUpdateSetLens", "paletteHost", "showToast",
+    "hidePaletteToast", "updateSetLensContext", "globalThis", "setTimeout", "clearTimeout",
+    CONTENT_SOURCE.slice(start, end) +
+      "\nreturn { mount: mountUpdateSetChooser, run: runUpdateSetLensInput, state: () => updateSetChooser };"
+  )(
+    dom.document, null, () => { closed += 1; }, (resolution) => started.push(resolution), {},
+    (text, isError) => toasts.push({ text, isError }), () => { hidden += 1; }, (extra) => Object.assign({}, extra),
+    { SNUpdateSetLens: engine },
+    (fn, ms) => { timers.push({ fn, ms, cancelled: false }); return timers.length; },
+    (handle) => { if (timers[handle - 1]) timers[handle - 1].cancelled = true; }
+  );
+  const row = dom.document.createElement("div");
+  dom.document.documentElement.appendChild(row);
+  const input = dom.document.createElement("input");
+  row.appendChild(input);
+  api.mount({ row, input, keydown: () => {} });
+  const state = api.state();
+  return {
+    api, state, asked, started, toasts, timers, dom, row, input,
+    closed: () => closed,
+    hidden: () => hidden,
+    type(value) {
+      input.value = value;
+      input.fire("input");
+    },
+    pause() {
+      timers.forEach((timer) => {
+        if (!timer.cancelled && !timer.done) {
+          timer.done = true;
+          timer.fn();
+        }
+      });
+    },
+    enter() { return api.run(input.value); },
+  };
+}
+
+test("a pause in typing lists the matching sets, without Enter", async () => {
+  const typed = loadInputRow();
+  assert.ok(typed.state.hint.textContent.startsWith("Type a set's name or a story number: matching sets are listed as you type."));
+  typed.type("appr");
+  typed.type("approval");
+  assert.strictEqual(typed.asked.length, 0, "nothing is asked while typing goes on");
+  assert.deepStrictEqual(typed.timers.map((timer) => [timer.ms, timer.cancelled]), [[500, true], [500, false]]);
+  typed.pause();
+  assert.deepStrictEqual(typed.asked.map((entry) => entry.text), ["approval"], "one lookup, for the whole word");
+  assert.strictEqual(typed.state.hint.textContent, "Looking for sets…");
+  const sets = [{ sysId: GID(41), name: "Approval fix", stateLabel: "Complete" }, { sysId: GID(42), name: "Approval fix 2", stateLabel: "Complete" }];
+  typed.asked[0].answer({ kind: "suggest", typed: "approval", sets, more: false });
+  await flush();
+  assert.strictEqual(typed.state.chooser.hidden, false);
+  assert.deepStrictEqual(byClass(typed.state.chooser, "usl-option-name").map((node) => node.textContent), ["Approval fix", "Approval fix 2"]);
+  assert.strictEqual(typed.started.length + typed.closed(), 0, "a list opens nothing");
+
+  /* Enter on the same text leaves the list standing, as before. */
+  await typed.enter();
+  assert.strictEqual(typed.asked.length, 1);
+  assert.strictEqual(typed.state.chooser.hidden, false);
+});
+
+test("a pause never opens a lone match: the hint names it and Enter opens it without asking again", async () => {
+  const typed = loadInputRow();
+  typed.type("Fix");
+  typed.pause();
+  const set = { sysId: GID(51), name: "Fix", stateLabel: "In progress" };
+  typed.asked[0].answer({ kind: "set", set });
+  await flush();
+  assert.strictEqual(typed.started.length + typed.closed(), 0, "\"Fix\" may be the start of a longer name");
+  assert.strictEqual(typed.state.chooser.hidden, true);
+  assert.strictEqual(typed.state.hint.textContent, "Press Enter to open “Fix”.");
+  await typed.enter();
+  assert.strictEqual(typed.asked.length, 1, "Enter uses what the pause found");
+  assert.strictEqual(typed.closed(), 1);
+  assert.deepStrictEqual(plain(typed.started), [{ kind: "set", set }]);
+});
+
+test("a pause on a retrieved set's sys_id says it is the retrieved set", async () => {
+  const typed = loadInputRow();
+  typed.type(GID(61));
+  typed.pause();
+  typed.asked[0].answer({ kind: "retrieved", remote: { sysId: GID(61), name: "Imported fixes" } });
+  await flush();
+  assert.strictEqual(typed.state.hint.textContent, "Press Enter to open the retrieved set “Imported fixes”.");
+  assert.strictEqual(typed.started.length, 0);
+});
+
+test("short text lists nothing, clearing the field puts the first hint back, and a miss is said in the hint", async () => {
+  const typed = loadInputRow();
+  const idle = typed.state.hint.textContent;
+  typed.type("ap");
+  typed.pause();
+  assert.strictEqual(typed.asked.length, 0, "two characters ask nothing");
+  assert.strictEqual(typed.state.hint.textContent, "Keep typing: sets are listed from 3 characters.");
+  typed.type("");
+  typed.pause();
+  assert.strictEqual(typed.state.hint.textContent, idle);
+  typed.type("zzzz");
+  typed.pause();
+  typed.asked[0].answer({ kind: "none", message: "No update set named \"zzzz\" here, or you can't read it." });
+  await flush();
+  assert.strictEqual(typed.state.hint.textContent, "No update set named \"zzzz\" here, or you can't read it.");
+  assert.strictEqual(typed.toasts.length, 0, "a pause's miss is no red line");
+});
+
+test("an answer for text since typed over, or overtaken by Enter, is dropped", async () => {
+  const typed = loadInputRow();
+  const sets = [{ sysId: GID(71), name: "Old A" }, { sysId: GID(72), name: "Old B" }];
+  typed.type("old");
+  typed.pause();
+  typed.type("older");
+  typed.asked[0].answer({ kind: "suggest", typed: "old", sets, more: false });
+  await flush();
+  assert.strictEqual(typed.state.chooser.hidden, true, "the list for \"old\" never shows under \"older\"");
+
+  /* Enter while a pause's lookup runs: Enter's answer is the one that counts. */
+  typed.pause();
+  const enter = typed.enter();
+  assert.deepStrictEqual(typed.asked.map((entry) => entry.text), ["old", "older", "older"]);
+  typed.asked[1].answer({ kind: "suggest", typed: "older", sets, more: false });
+  await flush();
+  assert.strictEqual(typed.state.chooser.hidden, true, "the pause's answer is dropped");
+  const set = { sysId: GID(73), name: "older" };
+  typed.asked[2].answer({ kind: "set", set });
+  await enter;
+  assert.deepStrictEqual(plain(typed.started), [{ kind: "set", set }]);
+});
+
+test("typing on after Enter drops Enter's answer for the older text, before the next pause asks", async () => {
+  const typed = loadInputRow();
+  typed.type("Fix");
+  const enter = typed.enter();
+  const hiddenBefore = typed.hidden();
+  typed.type("Fix login");
+  assert.ok(typed.hidden() > hiddenBefore, "the keystroke takes Enter's busy line away");
+  assert.strictEqual(typed.asked[0].ctx.shouldStop(), true, "Enter's reads stop at the next one");
+  /* Answered inside the 500 ms, before any pause. */
+  typed.asked[0].answer({ kind: "set", set: { sysId: GID(81), name: "Fix" } });
+  await enter;
+  assert.strictEqual(typed.started.length + typed.closed(), 0, "\"Fix\" is not opened under \"Fix login\"");
+  typed.pause();
+  const sets = [{ sysId: GID(82), name: "Fix login V1" }, { sysId: GID(83), name: "Fix login V2" }];
+  typed.asked[1].answer({ kind: "suggest", typed: "Fix login", sets, more: false });
+  await flush();
+  assert.strictEqual(typed.state.chooser.hidden, false);
+});
+
+test("a list replaced or hidden while in use hands focus back to the input, not to a set never chosen", async () => {
+  const typed = loadInputRow();
+  const sets = (...names) => names.map((name, index) => ({ sysId: GID(90 + index), name, stateLabel: "Complete" }));
+  typed.type("STRY00123");
+  typed.pause();
+  typed.asked[0].answer({ kind: "suggest", typed: "STRY00123", sets: sets("STRY0012345 V1", "STRY0012399 V1"), more: false });
+  await flush();
+  const oldBox = findAll(typed.state.chooser, (node) => node.tagName === "INPUT")[0];
+  typed.type("STRY0012345");
+  /* ArrowDown, or a click on a tick box, before the new list lands. */
+  oldBox.focus();
+  typed.pause();
+  typed.asked[1].answer({ kind: "story", typed: "STRY0012345", story: "STRY0012345",
+    sets: sets("STRY0012345 V1", "STRY0012345 V2"), preselected: [GID(90), GID(91)], more: false });
+  await flush();
+  assert.strictEqual(oldBox.isConnected, false, "the old list is gone");
+  /* Not the new list's first name: a Space or Enter already on its way
+   * would open that set alone. */
+  assert.strictEqual(typed.dom.document.activeElement, typed.input, "focus goes back to the input, not the page");
+  await typed.enter();
+  assert.strictEqual(typed.started.length + typed.closed(), 0, "Enter in the input opens nothing while the list stands");
+  assert.strictEqual(typed.asked.length, 2);
+
+  typed.type("STRY0012345 V2");
+  byClass(typed.state.chooser, "usl-option")[0].focus();
+  typed.pause();
+  typed.asked[2].answer({ kind: "set", set: { sysId: GID(91), name: "STRY0012345 V2" } });
+  await flush();
+  assert.strictEqual(typed.dom.document.activeElement, typed.input, "a list hidden under focus hands it to the input");
+});
+
+test("the hint follows the text at once: it stops naming a set Enter would not open, and comes back with the text", async () => {
+  const typed = loadInputRow();
+  const idle = typed.state.hint.textContent;
+  typed.type("Fix");
+  typed.pause();
+  typed.asked[0].answer({ kind: "set", set: { sysId: GID(140), name: "Fix" } });
+  await flush();
+  assert.strictEqual(typed.state.hint.textContent, "Press Enter to open “Fix”.");
+  typed.type("Fix login");
+  assert.strictEqual(typed.state.hint.textContent, idle, "before any pause, Enter would no longer open \"Fix\"");
+  typed.type("Fix");
+  assert.strictEqual(typed.state.hint.textContent, "Press Enter to open “Fix”.", "typed back, the line names it again");
+
+  typed.type("appr");
+  typed.pause();
+  typed.asked[1].answer({ kind: "suggest", typed: "appr", sets: [{ sysId: GID(141), name: "Approval fix" }, { sysId: GID(142), name: "Approval fix 2" }], more: false });
+  await flush();
+  const listHint = typed.state.hint.textContent;
+  typed.type("apprx");
+  typed.pause();
+  assert.strictEqual(typed.state.hint.textContent, "Looking for sets…");
+  typed.type("appr");
+  assert.strictEqual(typed.state.hint.textContent, listHint, "nothing is read for \"appr\", so the list's line comes back at once");
+  typed.type("apprxy");
+  assert.strictEqual(typed.state.hint.textContent, listHint, "typing on past a list does not swap the line on every key");
+  assert.strictEqual(typed.asked.length, 3);
+});
+
+test("a hidden list holds no rows, so Tab from the input has nowhere hidden to go", async () => {
+  const typed = loadInputRow();
+  typed.type("appr");
+  typed.pause();
+  typed.asked[0].answer({ kind: "suggest", typed: "appr", sets: [{ sysId: GID(101), name: "Approval fix" }, { sysId: GID(102), name: "Approval fix 2" }], more: false });
+  await flush();
+  assert.ok(typed.state.chooser.children.length > 0);
+  typed.type("Approval fix 2");
+  typed.pause();
+  typed.asked[1].answer({ kind: "set", set: { sysId: GID(102), name: "Approval fix 2" } });
+  await flush();
+  assert.strictEqual(typed.state.chooser.hidden, true);
+  assert.strictEqual(typed.state.chooser.children.length, 0, "a lone match empties the list");
+  typed.type("zz");
+  typed.pause();
+  assert.strictEqual(typed.state.chooser.children.length, 0, "short text leaves it empty");
+});
+
+test("the same text asked again reads nothing and keeps the ticks", async () => {
+  const typed = loadInputRow();
+  const sets = [1, 2, 3].map((n) => ({ sysId: GID(110 + n), name: "Team_V" + n, stateLabel: "Complete" }));
+  typed.type("STRY0000101");
+  typed.pause();
+  typed.asked[0].answer({ kind: "story", typed: "STRY0000101", story: "STRY0000101", sets,
+    preselected: sets.map((set) => set.sysId), more: false });
+  await flush();
+  const listHint = typed.state.hint.textContent;
+  const boxes = findAll(typed.state.chooser, (node) => node.tagName === "INPUT");
+  boxes[1].checked = false;
+  boxes[1].fire("change");
+  typed.type("STRY0000101 ");
+  typed.pause();
+  typed.type("STRY0000101x");
+  typed.pause();
+  assert.strictEqual(typed.state.hint.textContent, "Looking for sets…");
+  typed.type("STRY0000101");
+  typed.pause();
+  assert.strictEqual(typed.asked.length, 2, "only the different text asked");
+  assert.strictEqual(typed.state.hint.textContent, listHint, "the list's own line comes back");
+  assert.deepStrictEqual(findAll(typed.state.chooser, (node) => node.tagName === "INPUT").map((box) => box.checked), [true, false, true]);
+  assert.strictEqual(byClass(typed.state.chooser, "usl-together")[0].textContent, "Check the 2 ticked sets together");
+  await typed.enter();
+  assert.strictEqual(typed.asked.length, 2, "Enter on that text leaves the list standing");
+
+  /* A lone match typed away from and back to is not asked again either. */
+  typed.type("Fix");
+  typed.pause();
+  typed.asked[2].answer({ kind: "set", set: { sysId: GID(120), name: "Fix" } });
+  await flush();
+  typed.type("Fix ");
+  typed.pause();
+  assert.strictEqual(typed.asked.length, 3);
+  assert.strictEqual(typed.state.hint.textContent, "Press Enter to open “Fix”.");
+});
+
+test("Enter's answer after Esc went back to the commands opens nothing, and is not drawn into a row opened again", async () => {
+  const typed = loadInputRow();
+  typed.type("Fix");
+  const enter = typed.enter();
+  typed.row.remove();
+  const hiddenBefore = typed.hidden();
+  typed.asked[0].answer({ kind: "set", set: { sysId: GID(130), name: "Fix" } });
+  await enter;
+  assert.strictEqual(typed.started.length + typed.closed(), 0, "Esc meant go back, not open");
+  assert.ok(typed.hidden() > hiddenBefore, "and its busy line goes");
+
+  /* Esc, then Update Set Lens chosen again while Enter still runs. */
+  const again = loadInputRow();
+  again.type("approval");
+  const second = again.enter();
+  const row = again.dom.document.createElement("div");
+  again.dom.document.documentElement.appendChild(row);
+  const input = again.dom.document.createElement("input");
+  row.appendChild(input);
+  again.row.remove();
+  again.api.mount({ row, input, keydown: () => {} });
+  const fresh = again.api.state();
+  const hiddenNow = again.hidden();
+  again.asked[0].answer({ kind: "suggest", typed: "approval", sets: [{ sysId: GID(131), name: "Approval fix" }, { sysId: GID(132), name: "Approval fix 2" }], more: false });
+  await second;
+  assert.strictEqual(fresh.chooser.hidden, true, "the old answer is not drawn into the new row");
+  assert.strictEqual(fresh.chooser.children.length, 0);
+  assert.strictEqual(again.hidden(), hiddenNow, "the new row's line is not the old Enter's to clear");
+});
+
+test("checked together, a row whose sibling's update runs there says so in these sets' words, in grey", () => {
+  const harness = load();
+  const there = "https://exampletest.service-now.com";
+  const replaced = row("batch", { childSet: "Team_V1" });
+  const shadow = open(harness, groupView([replaced], reordered()), { onCheckRemote: () => {} },
+    { origins: [{ origin: there, label: "exampletest" }] });
+  buttons(shadow, "Check")[0].click();
+  harness.ui.showRemote({
+    state: "done",
+    lines: [{ kind: "ok", text: "exampletest matches: every record runs the newest update of it in these sets." }],
+    perRow: { [replaced.key]: { kind: "inbatch", text: "On exampletest: runs the newest update of it in these sets" } },
+    counts: { runs: 0, same: 0, inBatch: 1, inBatchNewest: 1, built: 0, earlier: 0, behind: 0, diverged: 0, moved: 0, other: 0,
+      otherStale: 0, none: 0, cant: 0 },
+  }, 1);
+  chip(shadow, "All").click();
+  const badge = byClass(visibleRows(harness.shadow())[0], "b-there")[0];
+  assert.strictEqual(badge.textContent, "OTHER SET'S VERSION THERE");
+  assert.ok(hasClass(badge, "same"));
+});
+
+/* ------------------------------------------------------------------ *
+ * Layout: Check on in the header, the rail, the filter line
+ * ------------------------------------------------------------------ */
+
+const railOf = (shadow) => byClass(shadow, "rail")[0];
+const bodyOf = (shadow) => byClass(shadow, "body")[0];
+const inside = (outer, node) => {
+  for (let at = node; at; at = at.parentNode) if (at === outer) return true;
+  return false;
+};
+
+test("sets checked together: the rail sits beside the rows and holds the order; Check on is in the header", () => {
+  const harness = load();
+  const shadow = open(harness, groupView([row("stale", { childSet: "Team_V1" })], reordered()), {},
+    { origins: [{ origin: "https://exampletest.service-now.com", label: "exampletest" }] });
+  const rail = railOf(shadow);
+  assert.ok(hasClass(bodyOf(shadow), "with-rail"));
+  assert.strictEqual(rail.tagName, "ASIDE");
+  assert.strictEqual(rail.getAttribute("aria-label"), "About these sets");
+  assert.ok(inside(rail, byClass(shadow, "order")[0]), "the commit order is in the rail");
+  assert.ok(!inside(rail, byClass(shadow, "rows")[0]) && !inside(rail, byClass(shadow, "chips")[0]));
+  const header = findAll(shadow, (node) => node.tagName === "HEADER")[0];
+  assert.ok(inside(header, byClass(shadow, "check")[0]), "Check on is in the header");
+  assert.ok(inside(byClass(shadow, "bar")[0], byClass(shadow, "progress")[0]), "progress ends the filter line");
+});
+
+test("one set: no rail beside the rows and no extra tab stop, and the rail says this set", () => {
+  const harness = load();
+  const shadow = open(harness, view([row("stale"), row("current")]));
+  assert.ok(!hasClass(bodyOf(shadow), "with-rail"));
+  assert.strictEqual(railOf(shadow).getAttribute("tabindex"), null);
+  assert.strictEqual(railOf(shadow).getAttribute("aria-label"), "About this set");
+  /* Tab from Close goes straight to the first filter. */
+  harness.dom.window.fire("keydown", { key: "Tab" });
+  assert.strictEqual(shadow.activeElement, byClass(shadow, "chip")[0]);
+});
+
+test("the rail is a tab stop only while it has something to scroll, after a paint or a resize", () => {
+  const harness = load();
+  const shadow = open(harness, groupView([row("stale", { childSet: "Team_V1" })], reordered()));
+  const rail = railOf(shadow);
+  assert.strictEqual(rail.getAttribute("tabindex"), null, "it fits: a tab stop would scroll nothing");
+  rail.scrollHeight = 1200;
+  rail.clientHeight = 495;
+  harness.dom.window.fire("resize");
+  assert.strictEqual(rail.getAttribute("tabindex"), "0");
+  /* Tab from Close lands on it, so the keyboard can scroll it. */
+  assert.strictEqual(shadow.activeElement, byClass(shadow, "close")[0]);
+  harness.dom.window.fire("keydown", { key: "Tab" });
+  assert.strictEqual(shadow.activeElement, rail);
+  rail.scrollHeight = 495;
+  harness.ui.update(groupView([row("stale", { childSet: "Team_V1" })], reordered()));
+  assert.strictEqual(rail.getAttribute("tabindex"), null, "a repaint that makes it fit drops the stop");
+  harness.ui.close();
+  rail.scrollHeight = 1200;
+  harness.dom.window.fire("resize");
+  assert.strictEqual(rail.getAttribute("tabindex"), null, "closing removes the resize listener");
+});
+
+test("a focused row scrolls clear of the pinned filter line, however many lines it wraps to", () => {
+  const harness = load();
+  const shadow = open(harness, view([row("stale"), row("current")]));
+  assert.strictEqual(bodyOf(shadow).style.scrollPaddingTop, "8px", "nothing measured in the shim");
+  byClass(shadow, "bar")[0].offsetHeight = 98;
+  harness.ui.update(view([row("stale"), row("current")]));
+  assert.strictEqual(bodyOf(shadow).style.scrollPaddingTop, "106px");
+});
+
+test("the live regions stay in place: progress in the filter line, the check's answer in a section never hidden", () => {
+  const harness = load();
+  const shadow = open(harness, view([row("current")]), { onCheckRemote: () => {} },
+    { origins: [{ origin: "https://exampletest.service-now.com", label: "exampletest" }] });
+  const progress = byClass(shadow, "progress")[0];
+  assert.strictEqual(progress.getAttribute("role"), "status");
+  assert.strictEqual(progress.getAttribute("aria-live"), "polite");
+  const out = byClass(shadow, "check-out")[0];
+  assert.strictEqual(out.getAttribute("aria-live"), "polite");
+  const hiddenAbove = (node) => {
+    for (let at = node; at; at = at.parentNode) if (at.hidden) return true;
+    return false;
+  };
+  assert.ok(!hiddenAbove(out), "in place before anything is asked");
+  assert.ok(hasClass(out.parentNode, "idle"), "taking no room");
+  assert.strictEqual(byClass(out.parentNode, "rail-head")[0].hidden, true);
+});
+
+test("Check on brings its answer into view, and a failed check is headed Check on, not Checked on", () => {
+  const harness = load();
+  const shadow = open(harness, view([row("current")]), { onCheckRemote: () => {} },
+    { origins: [{ origin: "https://exampletest.service-now.com", label: "exampletest" }] });
+  const section = byClass(shadow, "check-out")[0].parentNode;
+  const reveals = [];
+  section.scrollIntoView = (options) => reveals.push(options);
+  buttons(shadow, "Check")[0].click();
+  assert.deepStrictEqual(plain(reveals), [{ block: "nearest" }], "pressing Check shows where its progress goes");
+  harness.ui.showRemote({ state: "error", message: "Couldn't reach exampletest: sign in there, then check again." }, 1);
+  assert.strictEqual(reveals.length, 2, "and a failure, which may arrive while the rows are scrolled");
+  assert.strictEqual(byClass(section, "rail-head")[0].textContent, "Check on exampletest");
+  assert.ok(section.textContent.includes("Couldn't reach exampletest"));
+});
+
+test("a part-way failure is said in amber at the end of the filter line", () => {
+  const harness = load();
+  const shadow = open(harness, view([row("current")], { error: "the instance stopped answering" }));
+  const warn = byClass(byClass(shadow, "progress")[0], "warn")[0];
+  assert.strictEqual(warn.textContent, "Couldn't finish: the instance stopped answering");
+});
+
+test("the layout's rules: two columns from 900 px, a capped rail below, the pinned line, and pressed beats a chip's colour", () => {
+  assert.match(UI_SOURCE, /@media\(min-width:900px\)\{\s*\.body\.with-rail\{display:grid;/);
+  assert.match(UI_SOURCE, /@media\(max-width:899px\)\{\s*\.body\.with-rail \.rail\{max-height:40vh;overflow:auto;/);
+  assert.match(UI_SOURCE, /\.bar\{position:sticky;top:0;/);
+  const pressed = UI_SOURCE.indexOf('.chip[aria-pressed="true"]{');
+  for (const rule of [".chip.c-stale{", ".chip.c-cant{", ".chip.zero{", ".chip.c-stale:hover"]) {
+    const at = UI_SOURCE.indexOf(rule);
+    assert.ok(at > 0 && at < pressed, rule + " comes before the pressed rule, which must win");
+  }
+});
+
+test("newer work is a list in the rail, a set a line, five at most", () => {
+  const harness = load();
+  const stale = (n, extra) => row("stale", Object.assign({
+    newerSetId: GID(500 + n), newerSetName: "Other_set_" + n, newerSetState: "In progress",
+  }, extra));
+  const rows = [stale(1), stale(1), stale(2, { newerSetState: "Complete" }), stale(3), stale(4), stale(5), stale(6), stale(7)];
+  const shadow = open(harness, view(rows));
+  const block = findAll(railOf(shadow), (node) => hasClass(node, "newer-list"))[0];
+  assert.ok(block, "in the rail");
+  const items = findAll(block, (node) => node.tagName === "LI").map((node) => node.textContent);
+  assert.strictEqual(items[0], "Other_set_1In progress · 2 stale rows", "the set with most stale rows first");
+  assert.ok(items.includes("Other_set_2Complete · 1 stale row"));
+  assert.strictEqual(items.length, 6);
+  assert.strictEqual(items[5], "and 2 more sets");
+  harness.ui.update(view([row("current")]));
+  assert.ok(!harness.text().includes("Newer work in"), "nothing newer, no list");
+});
+
+test("the header's first line is the title, Check on beside it and Close; what is checked is the line under it", () => {
+  const harness = load();
+  const shadow = open(harness, view([row("current")]), {},
+    { origins: [{ origin: "https://exampletest.service-now.com", label: "exampletest" }] });
+  const header = findAll(shadow, (node) => node.tagName === "HEADER")[0];
+  assert.deepStrictEqual(header.children.map((node) => node.className), ["head-top", "subtitle"]);
+  const top = header.children[0];
+  assert.deepStrictEqual(top.children.map((node) => node.tagName === "H2" ? "H2" : node.className), ["H2", "check", "close"]);
+  /* The panel's one filled button, teal; the footer's continue is plain. */
+  assert.ok(hasClass(buttons(shadow, "Check")[0], "go"));
+  const next = buttons(shadow, "Check the next 2,000")[0];
+  assert.deepStrictEqual(next.className.split(" "), ["btn"]);
+  assert.doesNotMatch(UI_SOURCE, /\.btn\.pink/, "pink means Stale here");
+  /* One baseline for the title, Check on's words and Close, and one height
+   * whether Check on shows its controls, its hint or nothing. */
+  assert.match(UI_SOURCE, /\.head-top\{display:grid;grid-template-columns:auto minmax\(0,1fr\) auto;align-items:baseline;align-content:center;\s*gap:8px 22px;min-height:38px\}/);
+  /* Close keeps the last column when Check on is hidden and its cell is empty. */
+  assert.match(UI_SOURCE, /\.head-top \.close\{grid-column:3\}/);
+  assert.match(UI_SOURCE, /\.btn\.go\{background:var\(--teal\);/);
+  /* Under 680 px Check on takes its own line, its list the room left. */
+  assert.match(UI_SOURCE, /@media\(max-width:680px\)\{[^@]*\.check\{grid-column:1\/-1;grid-row:2;justify-self:stretch\}[^@]*\.check-row select\{flex:1 1 auto;min-width:0\}\}/);
+});
+
+test("with no other instance open the hint takes Check on's place; on a retrieved set Check on is hidden and Close stays", () => {
+  const harness = load();
+  let shadow = open(harness, view([row("current")]));
+  const top = byClass(shadow, "head-top")[0];
+  assert.strictEqual(byClass(top, "check-row")[0].hidden, true);
+  assert.strictEqual(byClass(top, "check-hint")[0].hidden, false);
+  assert.ok(byClass(top, "check-hint")[0].textContent.startsWith("To check another instance"));
+  harness.ui.update(view([], {
+    subject: null, phase: "retrieved",
+    retrieved: { name: "Retrieved_V1", stateLabel: "Loaded", message: "Not committed here.", links: [] },
+  }));
+  shadow = harness.shadow();
+  assert.strictEqual(byClass(shadow, "check")[0].hidden, true);
+  assert.deepStrictEqual(byClass(shadow, "head-top")[0].children.map((node) => node.tagName === "H2" ? "H2" : node.className),
+    ["H2", "check", "close"], "Close keeps its place after the hidden cell");
+});
+
+test("another set named in the header or the rail links to its page; with no page to open it is text", () => {
+  const harness = load();
+  const opened = [];
+  const setPage = (n) => ORIGIN + "/sys_update_set.do?sys_id=" + GID(n);
+  const parented = view([row("stale", { newerSetId: GID(501), newerSetName: "Other_set_1", newerSetUrl: setPage(501) }),
+    row("stale", { newerSetId: GID(502), newerSetName: "Other_set_2", newerSetUrl: "" })], {
+    subject: Object.assign({}, view([]).subject, { parentName: "Release 2026.12", parentUrl: setPage(9) }),
+  });
+  let shadow = open(harness, parented, { onOpenUrl: (url) => opened.push(url) });
+  const subtitle = byClass(shadow, "subtitle")[0];
+  assert.strictEqual(subtitle.textContent,
+    "Approval fix · Complete · Global · created by dev.one on 18 Oct 2026 · child of Release 2026.12 · 2 updates");
+  const parent = byClass(subtitle, "link")[0];
+  assert.strictEqual(parent.textContent, "Release 2026.12");
+  parent.click();
+  /* Newer work: the set with a page is a link, the one without is text. */
+  const items = findAll(byClass(shadow, "newer-list")[0], (node) => node.tagName === "LI");
+  assert.ok(hasClass(items[0].children[0], "set-link"));
+  assert.strictEqual(items[0].children[0].textContent, "Other_set_1");
+  items[0].children[0].click();
+  assert.strictEqual(items[1].children[0].tagName, "SPAN");
+  assert.ok(hasClass(items[1].children[0], "o-name"));
+  assert.deepStrictEqual(opened, [setPage(9), setPage(501)]);
+
+  /* A parent with no page to open is named in quotes, as before. */
+  harness.ui.update(view([row("current")], {
+    subject: Object.assign({}, view([]).subject, { parentName: "another set", parentUrl: "" }),
+  }));
+  shadow = harness.shadow();
+  assert.ok(byClass(shadow, "subtitle")[0].textContent.includes("child of “another set”"));
+  assert.strictEqual(byClass(byClass(shadow, "subtitle")[0], "link").length, 0);
+
+  /* Sets checked together: each set in the list links to its page. */
+  const linked = GSETS.map((set, index) => Object.assign({}, set, { url: setPage(11 + index) }));
+  harness.ui.update(groupView([row("current", { childSet: "Team_V1" })], reordered(), {
+    group: { story: "STRY0000101", included: true, fixed: true, more: false, others: 3, sets: linked, order: reordered() },
+  }));
+  shadow = harness.shadow();
+  const names = findAll(byClass(shadow, "order-list")[0], (node) => node.tagName === "LI").map((item) => item.children[0]);
+  assert.deepStrictEqual(names.map((node) => node.textContent), ["Team_V2", "Team_V1", "Team_V3"]);
+  assert.ok(names.every((node) => hasClass(node, "set-link")));
+  opened.length = 0;
+  names[0].click();
+  assert.deepStrictEqual(opened, [setPage(12)], "the link follows the set, not its place in the order");
+
+  /* The set the page shows comes with no URL: its name is text. */
+  const onV1 = GSETS.map((set, index) => Object.assign({}, set, { url: index === 0 ? "" : setPage(11 + index) }));
+  harness.ui.update(groupView([row("current", { childSet: "Team_V1" })], reordered(), {
+    group: { story: "STRY0000101", included: true, fixed: true, more: false, others: 3, sets: onV1, order: reordered() },
+  }));
+  shadow = harness.shadow();
+  const again = findAll(byClass(shadow, "order-list")[0], (node) => node.tagName === "LI").map((item) => item.children[0]);
+  assert.strictEqual(again[1].textContent, "Team_V1");
+  assert.strictEqual(again[1].tagName, "SPAN");
+  assert.ok(hasClass(again[1], "o-name"));
+  assert.ok(hasClass(again[0], "set-link") && hasClass(again[2], "set-link"));
+  /* A long name wraps under its own number, not beside the next line. */
+  assert.match(UI_SOURCE, /\.link\.set-link\{[^}]*vertical-align:top;/);
+});
+
+test("the set's own name opens it when the page shows another; the page's own set stays bold text", () => {
+  const harness = load();
+  const opened = [];
+  const page = ORIGIN + "/sys_update_set.do?sys_id=" + GID(1);
+  const elsewhere = view([row("current")], { subject: Object.assign({}, view([]).subject, { url: page }) });
+  let shadow = open(harness, elsewhere, { onOpenUrl: (url) => opened.push(url) });
+  const first = byClass(shadow, "subtitle")[0].children[0];
+  assert.ok(hasClass(first, "set-link"));
+  assert.strictEqual(first.textContent, "Approval fix");
+  first.click();
+  assert.deepStrictEqual(opened, [page]);
+  harness.ui.update(view([row("current")]));
+  shadow = harness.shadow();
+  assert.strictEqual(byClass(shadow, "subtitle")[0].children[0].tagName, "STRONG");
+});
+
+test("a banner names its sets as links in the sentence; one with no parts is its text", () => {
+  const harness = load();
+  const opened = [];
+  const page = (n) => ORIGIN + "/sys_update_set.do?sys_id=" + GID(n);
+  const shadow = open(harness, view([row("current")], {
+    banners: [
+      {
+        kind: "info", links: [],
+        text: "“Team_V1” was merged into “Release target”.",
+        parts: [{ name: "Team_V1", url: page(11) }, " was merged into ", { name: "Release target", url: page(16) }, "."],
+      },
+      { kind: "warn", text: "“Team_V2” is a Default set.", links: [], parts: ["“Team_V2”", " is a Default set."] },
+      { kind: "warn", text: "Default sets aren't meant to be moved; this is a snapshot.", links: [] },
+    ],
+  }), { onOpenUrl: (url) => opened.push(url) });
+  const banners = byClass(shadow, "banner");
+  assert.deepStrictEqual(banners.map((node) => node.textContent), [
+    "Team_V1 was merged into Release target.",
+    "“Team_V2” is a Default set.",
+    "Default sets aren't meant to be moved; this is a snapshot.",
+  ]);
+  const links = byClass(banners[0], "set-link");
+  assert.deepStrictEqual(links.map((node) => node.textContent), ["Team_V1", "Release target"]);
+  links[1].click();
+  assert.deepStrictEqual(opened, [page(16)]);
+  assert.strictEqual(byClass(banners[1], "set-link").length, 0, "no URL, no link: the name stays in quotes");
+});
+
+test("focus on a set's link survives a repaint: header, banner, commit order and newer work", () => {
+  const harness = load();
+  const setPage = (n) => ORIGIN + "/sys_update_set.do?sys_id=" + GID(n);
+  const single = () => view([row("stale", { newerSetId: GID(501), newerSetName: "Other_set_1", newerSetUrl: setPage(501) })], {
+    subject: Object.assign({}, view([]).subject, { url: setPage(1), parentName: "Release 2026.12", parentUrl: setPage(9) }),
+    banners: [{ kind: "info", links: [], text: "This set was merged into “Target”.",
+      parts: ["This set was merged into ", { name: "Target", url: setPage(16) }, "."] }],
+  });
+  let shadow = open(harness, single());
+  const kept = (find, label) => {
+    const before = find(harness.shadow());
+    before.focus();
+    harness.ui.update(single());
+    const now = harness.shadow().activeElement;
+    assert.ok(now && now !== before, label + ": a new node after the repaint");
+    assert.strictEqual(now.textContent, before.textContent, label + ": the same link");
+    assert.ok(hasClass(now, "set-link"), label);
+  };
+  kept((root) => byClass(byClass(root, "subtitle")[0], "set-link")[0], "the set's own name");
+  kept((root) => byClass(byClass(root, "subtitle")[0], "set-link")[1], "the parent");
+  kept((root) => byClass(byClass(root, "banner")[0], "set-link")[0], "a banner's set");
+  kept((root) => byClass(byClass(root, "newer-list")[0], "set-link")[0], "newer work");
+
+  const linked = GSETS.map((set, index) => Object.assign({}, set, { url: setPage(11 + index) }));
+  const together = () => groupView([row("current", { childSet: "Team_V1" })], reordered(), {
+    group: { story: "STRY0000101", included: true, fixed: true, more: false, others: 3, sets: linked, order: reordered() },
+  });
+  harness.ui.update(together());
+  shadow = harness.shadow();
+  const second = byClass(byClass(shadow, "order-list")[0], "set-link")[1];
+  second.focus();
+  harness.ui.update(together());
+  assert.strictEqual(harness.shadow().activeElement.textContent, second.textContent, "the commit order's second set");
+  assert.notStrictEqual(harness.shadow().activeElement, second);
+});
+
+test("a check of sets checked together says each set's answer under its number, and the rest under Checked on", () => {
+  const harness = load();
+  const shadow = open(harness, groupView([row("current", { childSet: "Team_V1" })], reordered()), { onCheckRemote: () => {} },
+    { origins: [{ origin: "https://exampletest.service-now.com", label: "exampletest" }] });
+  const checkSec = () => byClass(harness.shadow(), "check-out")[0].parentNode;
+  assert.ok(hasClass(checkSec(), "idle"), "nothing asked yet, nothing to say");
+  buttons(shadow, "Check")[0].click();
+  assert.ok(!hasClass(checkSec(), "idle"));
+  assert.strictEqual(byClass(checkSec(), "rail-head")[0].textContent, "Checking on exampletest");
+  harness.ui.showRemote({
+    state: "done",
+    lines: [
+      { kind: "state", set: true, text: "“Team_V1” on exampletest: committed on 12 Oct 2026." },
+      { kind: "state", set: true, text: "“Team_V2” on exampletest: not found, or not visible to your account." },
+      { kind: "differs", text: "exampletest runs these sets' versions for 1 of 2 records; 1 runs another version." },
+    ],
+    sets: [
+      { setId: GID(11), word: "committed on 12 Oct 2026" },
+      { setId: GID(12), word: "not found, or not visible to your account" },
+    ],
+    perRow: {},
+    counts: { runs: 1, same: 0, other: 1, otherStale: 0, none: 0, cant: 0 },
+  }, 1);
+  /* One set (Team_V3) has no answer, so every line naming a set stays. */
+  assert.ok(byClass(harness.shadow(), "check-out")[0].textContent.includes("“Team_V1” on exampletest"),
+    "answers for only some of the sets drop no line");
+
+  const all = [
+    { setId: GID(11), word: "committed on 12 Oct 2026" },
+    { setId: GID(12), word: "not found, or not visible to your account" },
+    { setId: GID(13), word: "not found, or not visible to your account" },
+  ];
+  const done = (lines, token) => harness.ui.showRemote({
+    state: "done", lines, sets: all, perRow: {},
+    counts: { runs: 1, same: 0, other: 1, otherStale: 0, none: 0, cant: 0 },
+  }, token);
+  const live = () => findAll(harness.shadow(), (node) => hasClass(node, "sr-only"))[0].textContent;
+  buttons(harness.shadow(), "Check")[0].click();
+  done([
+    { kind: "state", set: true, text: "“Team_V1” on exampletest: committed on 12 Oct 2026." },
+    { kind: "state", set: true, text: "“Team_V2” on exampletest: not found, or not visible to your account." },
+    { kind: "state", set: true, text: "“Team_V3” on exampletest: not found, or not visible to your account." },
+    { kind: "differs", text: "exampletest runs these sets' versions for 1 of 2 records; 1 runs another version." },
+  ], 2);
+  assert.strictEqual(byClass(checkSec(), "rail-head")[0].textContent, "Checked on exampletest");
+  const out = byClass(harness.shadow(), "check-out")[0].textContent;
+  assert.ok(!out.includes("Team_V1") && !out.includes("Team_V2"), "no line repeats a set's name");
+  assert.ok(out.includes("exampletest runs these sets' versions for 1 of 2 records"));
+  assert.strictEqual(live(), "Each set's answer on exampletest is under its name in the list of sets.",
+    "the list is not live, so a screen reader is told where they went");
+  /* The list is in commit order: Team_V2, Team_V1, Team_V3. */
+  const items = findAll(byClass(harness.shadow(), "order-list")[0], (node) => node.tagName === "LI");
+  assert.strictEqual(byClass(items[0], "o-there")[0].textContent, "On exampletest: not found, or not visible to your account.");
+  assert.strictEqual(byClass(items[1], "o-there")[0].textContent, "On exampletest: committed on 12 Oct 2026.");
+  assert.strictEqual(byClass(items[2], "o-there")[0].textContent, "On exampletest: not found, or not visible to your account.");
+
+  /* Every line said under its set: no heading over nothing. */
+  buttons(harness.shadow(), "Check")[0].click();
+  done([{ kind: "state", set: true, text: "“Team_V1” on exampletest: committed on 12 Oct 2026." }], 3);
+  assert.strictEqual(byClass(checkSec(), "rail-head")[0].hidden, true);
+
+  /* A reply without each set's answer keeps its lines. */
+  buttons(harness.shadow(), "Check")[0].click();
+  harness.ui.showRemote({
+    state: "done",
+    lines: [{ kind: "state", set: true, text: "“Team_V1” on exampletest: committed on 12 Oct 2026." }],
+    perRow: {},
+    counts: { runs: 1, same: 0, other: 0, otherStale: 0, none: 0, cant: 0 },
+  }, 4);
+  assert.ok(byClass(harness.shadow(), "check-out")[0].textContent.includes("“Team_V1” on exampletest"));
+  assert.strictEqual(byClass(harness.shadow(), "o-there").length, 0);
+});
+
+test("each set's answer goes with the check: another instance, unticking the story, or the next 2,000", () => {
+  const there = "https://exampletest.service-now.com";
+  const origins = [{ origin: there, label: "exampletest" }, { origin: "https://exampleuat.service-now.com", label: "exampleuat" }];
+  const answer = {
+    state: "done",
+    lines: [{ kind: "state", set: true, text: "“Team_V1” on exampletest: committed on 12 Oct 2026." }],
+    sets: GSETS.map((set) => ({ setId: set.sysId, word: "committed on 12 Oct 2026" })),
+    perRow: {},
+    counts: { runs: 1, same: 0, other: 0, otherStale: 0, none: 0, cant: 0 },
+  };
+  const checked = (harness, shadow) => {
+    buttons(shadow, "Check")[0].click();
+    harness.ui.showRemote(answer, 1);
+    assert.strictEqual(byClass(harness.shadow(), "o-there").length, 3);
+  };
+  const cleared = (harness) => {
+    assert.strictEqual(byClass(harness.shadow(), "o-there").length, 0);
+    assert.ok(hasClass(byClass(harness.shadow(), "check-out")[0].parentNode, "idle"));
+  };
+
+  let harness = load();
+  let shadow = open(harness, groupView([row("current", { childSet: "Team_V1" })], reordered()), { onCheckRemote: () => {} }, { origins });
+  checked(harness, shadow);
+  const select = findAll(shadow, (node) => node.tagName === "SELECT")[0];
+  select.value = "https://exampleuat.service-now.com";
+  select.fire("change");
+  cleared(harness);
+
+  harness = load();
+  const unticked = [];
+  /* The tick box is on a set's own panel, so there is always a subject. */
+  const story = (included) => groupView([row("current", { childSet: "Team_V1" })], reordered(), {
+    subject: view([]).subject,
+    unit: included ? "group" : "set",
+    group: { story: "STRY0000101", included, fixed: false, more: false, others: 2, sets: GSETS, order: reordered() },
+  });
+  shadow = open(harness, story(true), { onCheckRemote: () => {}, onToggleStory: (on) => unticked.push(on) }, { origins });
+  checked(harness, shadow);
+  const box = findAll(shadow, (node) => node.tagName === "INPUT" && node.getAttribute("type") === "checkbox")[0];
+  assert.ok(inside(railOf(shadow), box), "the story's tick box is in the rail");
+  box.checked = false;
+  box.fire("change");
+  assert.deepStrictEqual(unticked, [false]);
+  /* The tick paints nothing itself: the session's next snapshot draws it. */
+  harness.ui.update(story(false));
+  cleared(harness);
+
+  harness = load();
+  shadow = open(harness, groupView([row("current", { childSet: "Team_V1" })], reordered(), { canContinue: true }),
+    { onCheckRemote: () => {}, onContinue: () => {} }, { origins });
+  checked(harness, shadow);
+  buttons(shadow, "Check the next 2,000")[0].click();
+  cleared(harness);
+});
+
+test("a row's type is quiet text before its name, and an opened row's cards start at its left edge", () => {
+  const harness = load();
+  const shadow = open(harness, view([row("stale", { type: "Client Script", target: "Hide closure fields" })]));
+  const top = byClass(visibleRows(shadow)[0], "row-top")[0];
+  assert.deepStrictEqual(top.children.slice(0, 2).map((node) => [node.className, node.textContent]),
+    [["r-type", "Client Script"], ["r-name", "Hide closure fields"]]);
+  assert.doesNotMatch(UI_SOURCE, /padding-left:160px|minmax\(0,150px\)/, "no type column, no indent under it");
 });
