@@ -307,7 +307,7 @@ The panel opens on the rows that need attention:
 
 The rest are **Same content** (the same content runs, versioned under another
 set), **In this batch** (a newer version in a sibling set of the same batch)
-and **Current**. The summary counts are filters, and a finished run with no
+and **Current**. The counts on the filter chips are filters, and a finished run with no
 Stale or Can't tell row says nothing needs attention. A batch parent that holds no
 updates itself checks its child sets, nested ones included, which you can
 switch off. A run checks up to 2,000 updates and offers **Check the next
@@ -342,12 +342,15 @@ those rows, instead of saying the order doesn't matter. If no order works, it sa
 make them one batch, which commits only the newest version of each record.
 Read the order on the instance where the work was done: on an instance the
 sets were committed to, it is only the order they ran in there, and the
-panel says so. **Check on** reports each set by name, a line each, and
-**Other set's version there** (grey) marks a row whose newer sibling's update
-already runs there.
+panel says so. **Check on** gives each set's answer under its name in that
+list, and **Other set's version there** (grey) marks a row whose newer
+sibling's update already runs there.
 
-**Check on** lists the other ServiceNow instances open in tabs of this browser
-(normal and private windows are kept apart). Sign in there first: it asks the
+Each other set the panel names (the parent set, the sets in its notes, the sets
+checked together, the sets holding newer work) opens its page when clicked.
+
+**Check on**, beside the panel's title, lists the other ServiceNow instances
+open in tabs of this browser (normal and private windows are kept apart). Sign in there first: it asks the
 chosen one — as that tab's own
 session — whether this set (or each set of a batch) was retrieved there and how
 far it got, and record by record whether that instance runs the same version.

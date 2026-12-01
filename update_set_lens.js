@@ -894,6 +894,26 @@
     return flags;
   }
 
+  /* An update set's page, from a sys_id that passed isSysId; "" otherwise,
+   * and the panel then says the name as text. */
+  function setPageUrl(origin, sysId) {
+    return origin && isSysId(sysId) ? origin + "/sys_update_set.do?sys_id=" + sysId : "";
+  }
+
+  /* A banner that names sets. Its text is the whole sentence, each name in
+   * quotes; its parts are the same sentence with every set that has a page
+   * to open as { name, url }, which the panel draws as a link. */
+  function namedBanner(kind, pieces) {
+    const quoted = (piece) => "“" + piece.name + "”";
+    return {
+      kind,
+      text: pieces.map((piece) => (typeof piece === "string" ? piece : quoted(piece))).join(""),
+      parts: pieces.map((piece) =>
+        typeof piece === "string" ? piece : piece.url ? { name: piece.name, url: piece.url } : quoted(piece)),
+      links: [],
+    };
+  }
+
   function linksFor(row, c, origin) {
     const links = [];
     if (isSysId(row.sysId)) {
@@ -905,7 +925,7 @@
       links.push({ label: "Open record", record: row.name });
     }
     if (c && c.sourceTable === "sys_update_set" && isSysId(c.source) && c.source !== row.setId) {
-      links.push({ label: "Open newer set", url: origin + "/sys_update_set.do?sys_id=" + c.source });
+      links.push({ label: "Open newer set", url: setPageUrl(origin, c.source) });
     }
     if (nameQueryKind(row.name) !== "unsafe") {
       links.push({
@@ -975,6 +995,9 @@
       asRetrieved: Boolean(row.asRetrieved),
       newerSetId: newerSet ? newerSet.sysId : (c && c.sourceTable === "sys_update_set" ? c.source : ""),
       newerSetName: c && c.sourceTable === "sys_update_set" && outcome.verdict === "stale" ? name : "",
+      /* The panel's "Newer work in" list links each set to its page. */
+      newerSetUrl: c && c.sourceTable === "sys_update_set" && outcome.verdict === "stale" && c.source !== row.setId
+        ? setPageUrl(origin, c.source) : "",
       newerSetState: newerSet ? (newerSet.isDefault ? "default set" : newerSet.stateLabel || newerSet.state) : "",
       /* A sibling's newer version with this row's exact content asks for no
        * commit order: either order leaves the same content. */
@@ -1981,25 +2004,27 @@
       return { checked: state.rows.length, total, exact: false };
     }
 
+    /* A set a banner or list names: a link to its page, except the set the
+     * page already shows, which stays text. */
+    function namedSet(sysId, name) {
+      return { name, url: sysId === opts.pageSysId ? "" : setPageUrl(ctx.origin, sysId) };
+    }
+
     /* Sets checked together: each banner names its set. Provenance is left
      * out; each set's own panel still says it. */
     function groupBanners(out) {
-      const origin = ctx.origin;
       const group = state.group;
-      const quoted = (set) => "“" + (set.name || "an unnamed update set") + "”";
+      const named = (set) => namedSet(set.sysId, set.name || "an unnamed update set");
       group.sets.forEach((set) => {
         if (set.isDefault) {
-          out.push({ kind: "warn", text: quoted(set) + " is a Default set. Default sets aren't meant to be moved; this is a snapshot.", links: [] });
+          out.push(namedBanner("warn", [named(set), " is a Default set. Default sets aren't meant to be moved; this is a snapshot."]));
         }
         if (group.backedOut && group.backedOut.has(set.sysId)) {
-          out.push({ kind: "warn", text: quoted(set) + " was backed out on this instance; its versions here are marked backed out.", links: [] });
+          out.push(namedBanner("warn", [named(set), " was backed out on this instance; its versions here are marked backed out."]));
         }
         if (set.mergedTo) {
-          out.push({
-            kind: "info",
-            text: quoted(set) + " was merged into “" + (set.mergedToName || "another set") + "”.",
-            links: [{ label: "Open that set", url: origin + "/sys_update_set.do?sys_id=" + set.mergedTo }],
-          });
+          out.push(namedBanner("info", [named(set), " was merged into ",
+            namedSet(set.mergedTo, set.mergedToName || "another set"), "."]));
         }
       });
     }
@@ -2042,11 +2067,7 @@
         });
       }
       if (set.mergedTo) {
-        out.push({
-          kind: "info",
-          text: "This set was merged into “" + (set.mergedToName || "another set") + "”.",
-          links: [{ label: "Open that set", url: origin + "/sys_update_set.do?sys_id=" + set.mergedTo }],
-        });
+        out.push(namedBanner("info", ["This set was merged into ", namedSet(set.mergedTo, set.mergedToName || "another set"), "."]));
       }
       commonBanners(out);
       return out;
@@ -2127,6 +2148,7 @@
           sets: group.sets.map((other) => ({
             sysId: other.sysId,
             name: other.name,
+            url: namedSet(other.sysId, other.name).url,
             stateLabel: other.stateLabel || other.state || "",
             createdOn: other.createdOn || "",
             isDefault: Boolean(other.isDefault),
@@ -2141,12 +2163,16 @@
         subject: set ? {
           sysId: set.sysId,
           name: set.name,
+          /* Opened from the palette, or from a retrieved set's page: the set
+           * the panel is about isn't the page's, so its name opens it. */
+          url: namedSet(set.sysId, set.name).url,
           stateLabel: set.stateLabel,
           scope: set.scope,
           createdBy: set.createdBy,
           createdOn: set.createdOn,
           isDefault: set.isDefault,
           parentName: set.parent ? set.parentName || "another set" : "",
+          parentUrl: namedSet(set.parent, set.parentName).url,
           ownTotal: state.ownTotal,
         } : null,
         banners: banners(),
@@ -2595,6 +2621,10 @@
    */
   function remoteView(reply, request, rows, instance, origin, placed) {
     const lines = [];
+    /* Sets checked together: each set's own answer, by its id, which the
+     * panel says under the set in its commit order. The lines that name the
+     * sets are marked `set`, so the panel leaves them out when it does. */
+    const sets = [];
     const perRow = {};
     const parts = {};
     const links = {};
@@ -2632,9 +2662,10 @@
         else if (found.length) word = "arrived through another instance";
         else if (clones.has(index)) word = "same id only because the instance was copied";
         else word = "not found, or not visible to your account";
+        sets.push({ setId: str(request.setIds[index]), word });
         if (index < GROUP_LINES) {
           const name = str(request.setNames && request.setNames[index]) || "an unnamed update set";
-          lines.push({ kind: "state", text: "“" + name + "” on " + instance + ": " + word + "." });
+          lines.push({ kind: "state", set: true, text: "“" + name + "” on " + instance + ": " + word + "." });
           return;
         }
         /* Tallied without dates, as a batch's children are. */
@@ -2647,6 +2678,7 @@
         const rest = request.setIds.length - GROUP_LINES;
         lines.push({
           kind: "state",
+          set: true,
           text: rest + (rest === 1 ? " more set" : " more sets") + " on " + instance + ": " +
             Array.from(tally.entries()).map(([word, count]) => word + " " + count).join(", ") + ".",
         });
@@ -2714,7 +2746,7 @@
       if (reply.contentFailure) {
         lines.push({ kind: "warn", text: contentFailureText(reply.contentFailure, instance, reply.sourceImpersonating) });
       }
-      return { lines, perRow, parts, counts: null, links };
+      return { lines, sets, perRow, parts, counts: null, links };
     }
     const content = reply.content;
     const saved = Array.isArray(reply.saved) ? reply.saved : [];
@@ -2909,7 +2941,7 @@
         text: "Compared the first " + LIMITS.remoteRecords.toLocaleString() + " checked updates there.",
       });
     }
-    return { lines, perRow, parts, counts, links };
+    return { lines, sets, perRow, parts, counts, links };
   }
 
   function impersonatingNote(flag) {

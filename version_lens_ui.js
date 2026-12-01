@@ -489,7 +489,7 @@
     if (view.runsHere) els.lines.appendChild(el("div", "runs", view.runsHere));
     if (view.loadedLine) els.lines.appendChild(el("div", "loaded", view.loadedLine));
 
-    /* Count badges filter the rows, as Update Set Lens's summary badges do. */
+    /* Count badges filter the rows. */
     const rows = view.rows || [];
     setHidden(els.counts, !rows.length);
     if (rows.length) {

@@ -836,6 +836,9 @@ test("Check on places what runs there before it draws, and a failed placing stil
   const drawing = flow.indexOf("engine.remoteView(reply, request, session.view().rows, instance, origin, placed)");
   assert.ok(placing > 0 && drawing > placing);
   assert.match(flow.slice(placing - 200, drawing), /catch \(error\) \{\s*placed = null;\s*\}\s*if \(!live\(\)\) return;/);
+  /* Each set's answer, which the panel says under the set: without it the
+   * panel quietly falls back to a line per set. */
+  assert.match(flow.slice(drawing), /lines: shown\.lines,\s*sets: shown\.sets,/);
 });
 
 /* Sets checked together add `unit` and `setNames` to the request the panel

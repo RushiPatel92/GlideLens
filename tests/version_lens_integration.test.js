@@ -122,9 +122,10 @@ test("58: the Update Set Lens export surface is a superset; classifyRows adds on
   assert.deepStrictEqual(Object.keys(result.current), ["byName", "failed", "saturated"]);
   const row = plain(result.rows[0]);
   /* newerSameContent, ownSavedRaw and orderReason came later, with sets
-   * checked together: what the commit order is built from. */
+   * checked together: what the commit order is built from. newerSetUrl
+   * came after that, for the panel's link to the newer set's page. */
   assert.deepStrictEqual(Object.keys(row), ["key", "sysId", "name", "type", "target", "action", "setId", "verdict", "reason",
-    "text", "flags", "who", "notes", "links", "asRetrieved", "newerSetId", "newerSetName", "newerSetState",
+    "text", "flags", "who", "notes", "links", "asRetrieved", "newerSetId", "newerSetName", "newerSetUrl", "newerSetState",
     "newerSameContent", "ownSavedRaw", "orderReason", "guid", "hash", "explain", "newerSave"]);
   assert.strictEqual(row.newerSameContent, false);
   assert.strictEqual(row.ownSavedRaw, "2026-10-01 10:00:00", "rule 6's baseline, kept for the order");

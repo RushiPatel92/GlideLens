@@ -8623,6 +8623,7 @@ async function checkUpdateSetElsewhere(session, origin, remoteToken, panelToken)
     ui.showRemote({
       state: "done",
       lines: shown.lines,
+      sets: shown.sets,
       perRow: shown.perRow,
       parts: shown.parts,
       counts: shown.counts,

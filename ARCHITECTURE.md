@@ -2403,8 +2403,69 @@ placing, `remoteRequest` and `remoteView` take the same scope; `scopeUnit`
   refuses any other field. `remoteView` reports a group's presence a line per
   set, by name (past ten, the rest tallied without dates), speaks of "the
   version from these sets" where no set is "this" one, and a row whose newer
-  sibling runs there is **Other set's version there** in grey. The backed-out
-  reads for a group's banners go two at a time, like every other fan-out.
+  sibling runs there is **Other set's version there** in grey. It also returns
+  `sets`, each set's answer by id (`setId`, `word`, dated, every set), and
+  marks the lines that name a set or tally them `set: true`; the panel says
+  each answer under the set's number in the commit order ("On test: committed
+  on 12 Oct 2026.") and leaves the marked lines out, so ten set names are not
+  repeated above the list that already names them. A reply without `sets`
+  keeps its lines. The backed-out reads for a group's banners go two at a
+  time, like every other fan-out.
+- **Layout.** Group mode added a block above the rows, and on a 16-inch
+  laptop the rows were left about 180 px. Every block above the rows was prose
+  held to about 90 characters, so on a wide panel two thirds of that height
+  was empty beside it. Since 2026-11-30 (owner's pick of two independent
+  designs, combined): Check on sits in the header, always in view; what was
+  said above the rows (banners, the tick boxes, what a check found, the commit
+  order, newer work as a list) is a rail, an `aside`; the summary's count
+  badges are gone, because the filter chips below them carried the same
+  counts (the Stale and Can't tell chips take their badge's colour while there
+  are any, a chip counting none is dimmed), and the progress line ends the
+  chips' line. While sets are checked together the rail scrolls on its own,
+  so a list of 20 sets never takes height from the rows: beside them from a
+  900 px window, above them held to 40% of the height below that. Otherwise
+  the rail sits above the rows and scrolls away with them while the chips'
+  line stays pinned; the body's `scroll-padding-top` follows that line's real
+  height (it wraps), so a row focused from the keyboard is never under it.
+  The rail is a tab stop (`tabindex="0"`) only while it has something to
+  scroll, rechecked after each paint and on a resize. Check on's answer goes
+  to the top of the rail, which may be scrolled away, so pressing Check and a
+  failed check scroll it into view. Its live region stays in place, empty and
+  taking no room, before anything is asked: one shown already filled is
+  often not read out. Each set's answer is drawn in the list of sets, which is
+  not live, so the panel's own live region says once where to find them. A
+  row's type is quiet text before its name, not a 150 px column, and an
+  opened row's cards start at its left edge.
+- **Header and set links.** On 2026-12-01, after trying the rail on a laptop,
+  the owner found Check on easy to miss at the far right of the header. The
+  header text also sat at different heights. The header is now two lines.
+  - **First line.** A three-column grid: the title, then Check on beside it
+    (a teal-edged group, with the panel's one filled button), then Close.
+    Their words share one baseline. The line is 38 px whether Check on shows
+    its controls, its hint or nothing. Close is pinned to the third column,
+    so a hidden Check on doesn't pull it left. Under 680 px, Check on takes a
+    line of its own.
+  - **Second line.** The facts about the set, at full width.
+  - **The footer's "Check the next 2,000"** is a plain button: pink means
+    Stale in this panel.
+  - **Set links.** Every other set the panel names links to its page: the
+    set itself in the header when the page shows another (opened from the
+    palette, or from a retrieved set), its parent, the sets in a banner
+    (Default, backed out, merged, and the set merged into), the sets checked
+    together, and the sets in "Newer work in". The set the page shows stays
+    text (`options.pageSysId`).
+  - **Building the URLs.** The engine builds each one with `setPageUrl`,
+    only from a `sys_id` that passed `isSysId`: `subject.url`,
+    `subject.parentUrl`, `group.sets[].url`, a row's `newerSetUrl`, and a
+    banner's `parts`. A banner keeps its whole sentence as `text`. Its
+    `parts` are the same sentence, with each linked set as `{ name, url }`,
+    so the panel never takes a sentence apart. A set with no URL is named as
+    text, in quotes where the sentence had them.
+  - **Why the links are held to the top** (`vertical-align:top`): a link is
+    a button, which lines up by its last line, so a wrapped name's list
+    number would otherwise sit beside the second line.
+  - **Not linked yet:** an opened row's "Set" fact and its "Newer version
+    in" line. The row's own "Open newer set" link covers that set.
 
 ### Check on another instance
 
@@ -2582,7 +2643,8 @@ same.
 
 The panel draws snapshots from the engine's session and owns only how they
 are looked at. It opens on Needs attention (Stale and Can't tell) when there
-is any, draws 100 rows at a time, badges each verdict in colour with its
+is any, draws 100 rows at a time, counts each verdict on its filter chip,
+badges each verdict in colour with its
 word, shows details for Stale and Can't tell, and puts the other instance's
 answer on a row only where it differs; that instance's links show on any
 opened row once a check has finished. Success is said, not left to the
@@ -2626,7 +2688,7 @@ in teal while `perRow`, and the Differs on filter, stay as they were. This
 instance's name comes from content.js (`here`, the host's first label, as
 Check on names the other). A closed row keeps one line: its child set beside
 its name, and where it differs there, the instance's name in bold and what
-it runs. In a narrow panel the type and action move under the name.
+it runs. In a narrow panel the type and action move into the opened row.
 
 What opens and folds a row is its head (the row's line, and a closed row's
 note), the `role="button"` with `aria-expanded` and `aria-controls` naming

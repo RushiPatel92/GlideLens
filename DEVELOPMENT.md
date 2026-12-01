@@ -356,7 +356,14 @@ The suites cover:
   Not compared, and every read names the instance it expects.
 - `update_set_lens_ui.test.js` — the panel on the Impersonate suite's DOM
   shim: a closed shadow root with no markup path, hostile names as text,
-  opening on Needs attention (or All), badges that count and filter, 100 rows
+  opening on Needs attention (or All), chips that count and filter (Stale and
+  Can't tell coloured, a count of none dimmed, no badge row repeating them),
+  the rail (beside the rows and a tab stop only while sets are checked
+  together), Check on beside the title on the header's first line (or its
+  hint, or nothing, with Close kept last), other sets' names as links to their
+  pages in the header, banners and lists (the page's own set as text, focus
+  kept across a repaint), newer work as a list, each set's check
+  answer under its number in the commit order, the type before the name, 100 rows
   at a time, details for Stale and Can't tell and a click or Enter for the
   rest, same-origin links only, child-set and "as retrieved" labels, a new
   snapshot keeping the filter and the focus, Escape, the focus trap, Check on

@@ -241,6 +241,8 @@ test("a stale row names the newer set, its state, who and when, and its links", 
     ORIGIN + "/sys_update_version_list.do?sysparm_query=" + encodeURIComponent("name=" + NAME(77) + "^ORDERBYDESCsys_recorded_at")
   );
   assert.strictEqual(row.newerSetName, "Newer work");
+  /* The panel's "Newer work in" list links the set to its page. */
+  assert.strictEqual(row.newerSetUrl, ORIGIN + "/sys_update_set.do?sys_id=" + id(2));
 });
 
 test("delete, re-create and revert wordings", async () => {
@@ -267,6 +269,7 @@ test("an upgrade, an application install and another source table are Stale with
     assert.strictEqual(view.rows[0].verdict, "stale", table);
     assert.strictEqual(view.rows[0].text, text);
     assert.ok(!view.rows[0].links.some((link) => link.label === "Open newer set"));
+    assert.strictEqual(view.rows[0].newerSetUrl, "", "no set, no set page");
   }
 });
 
@@ -730,6 +733,17 @@ function batchWorld() {
     ],
   };
 }
+
+test("a child set's parent carries its page's URL, for the header to link; a set with no parent has none", async () => {
+  const world = batchWorld();
+  const child = lens.createSession({ kind: "set", set: lens.normalizeSet(world.sets[1]) }, ctxFor(fakeInstance(world)), {});
+  await child.prepare();
+  assert.ok(child.view().subject.parentName);
+  assert.strictEqual(child.view().subject.parentUrl, ORIGIN + "/sys_update_set.do?sys_id=" + SET);
+  const top = lens.createSession({ kind: "set", set: lens.normalizeSet(world.sets[0]) }, ctxFor(fakeInstance(world)), {});
+  await top.prepare();
+  assert.strictEqual(top.view().subject.parentUrl, "");
+});
 
 test("an empty parent offers its direct child sets, on by default, then counts the whole batch", async () => {
   const world = batchWorld();
@@ -1958,6 +1972,8 @@ test("sets checked together: a sibling's newer version is in these sets, another
   assert.strictEqual(view.group.included, true);
   assert.strictEqual(view.group.fixed, true);
   assert.deepStrictEqual(plain(view.group.sets.map((set) => set.sysId)), [V1, V2, V3], "oldest first");
+  assert.deepStrictEqual(plain(view.group.sets.map((set) => set.url)),
+    [V1, V2, V3].map((setId) => ORIGIN + "/sys_update_set.do?sys_id=" + setId), "each set links to its page");
   await session.start();
   view = session.view();
   assert.strictEqual(view.unit, "group");
@@ -2174,9 +2190,9 @@ function reviewWorld(versions, extraXml) {
   };
 }
 
-async function reviewGroup(world) {
+async function reviewGroup(world, options) {
   const session = lens.createSession(
-    { kind: "group", sets: [storySet(world, 11), storySet(world, 12)], story: "STRY0000101" }, ctxFor(fakeInstance(world)), {}
+    { kind: "group", sets: [storySet(world, 11), storySet(world, 12)], story: "STRY0000101" }, ctxFor(fakeInstance(world)), options || {}
   );
   await session.prepare();
   await session.start();
@@ -2285,7 +2301,68 @@ test("checked together, a set holding content another story put back is not the 
 });
 
 test("checked together, every set's banner names it: Default, backed out here, merged", async () => {
-  const world = {
+  const world = bannerWorld();
+  const view = await reviewGroup(world);
+  const texts = view.banners.map((banner) => banner.text);
+  assert.ok(texts.includes("“Team_STRY0000101_AB_V2” is a Default set. Default sets aren't meant to be moved; this is a snapshot."));
+  assert.ok(texts.includes("“Team_STRY0000101_AB_V2” was backed out on this instance; its versions here are marked backed out."));
+  /* The sets here are normalised from raw rows, so the merged-into name is
+   * its id; a real read brings the display name. */
+  const merged = view.banners.find((banner) => /^“Team_STRY0000101_AB_V1” was merged into “/.test(banner.text));
+  assert.ok(merged);
+  /* Each set it names is a link in its sentence; no separate "Open that set". */
+  const page = (setId) => ORIGIN + "/sys_update_set.do?sys_id=" + setId;
+  assert.deepStrictEqual(plain(merged.parts), [
+    { name: "Team_STRY0000101_AB_V1", url: page(V1) }, " was merged into ", { name: id(16), url: page(id(16)) }, ".",
+  ]);
+  assert.deepStrictEqual(plain(merged.links), []);
+  const defaultSet = view.banners.find((banner) => / is a Default set/.test(banner.text));
+  assert.deepStrictEqual(plain(defaultSet.parts[0]), { name: "Team_STRY0000101_AB_V2", url: page(V2) });
+});
+
+test("the set the page shows is text, everywhere else a link: the list, its banners, the merged-into set", async () => {
+  const page = (setId) => ORIGIN + "/sys_update_set.do?sys_id=" + setId;
+  /* Opened on V1's page, V1 merged into the set the next test opens. */
+  const onV1 = await reviewGroup(bannerWorld(), { pageSysId: V1 });
+  assert.deepStrictEqual(plain(onV1.group.sets.map((set) => set.url)), ["", page(V2)]);
+  const merged = onV1.banners.find((banner) => / was merged into /.test(banner.text));
+  assert.strictEqual(merged.parts[0], "“Team_STRY0000101_AB_V1”", "the page's own set, in quotes as before");
+  assert.deepStrictEqual(plain(merged.parts[2]), { name: id(16), url: page(id(16)) });
+  /* Opened on the set V1 was merged into: that name is text. */
+  const onTarget = await reviewGroup(bannerWorld(), { pageSysId: id(16) });
+  const into = onTarget.banners.find((banner) => / was merged into /.test(banner.text));
+  assert.strictEqual(into.parts[2], "“" + id(16) + "”");
+
+  /* One set: its own name opens it only when the page shows another. */
+  const world = batchWorld();
+  const own = lens.createSession({ kind: "set", set: lens.normalizeSet(world.sets[1]) }, ctxFor(fakeInstance(world)), { pageSysId: id(2) });
+  await own.prepare();
+  assert.strictEqual(own.view().subject.url, "");
+  assert.strictEqual(own.view().subject.parentUrl, page(SET));
+  const elsewhere = lens.createSession({ kind: "set", set: lens.normalizeSet(world.sets[1]) }, ctxFor(fakeInstance(world)), {});
+  await elsewhere.prepare();
+  assert.strictEqual(elsewhere.view().subject.url, page(id(2)), "opened from the palette on another page");
+  /* Its parent is the page: the parent stays text. */
+  const onParent = lens.createSession({ kind: "set", set: lens.normalizeSet(world.sets[1]) }, ctxFor(fakeInstance(world)), { pageSysId: SET });
+  await onParent.prepare();
+  assert.strictEqual(onParent.view().subject.parentUrl, "");
+});
+
+test("one set merged into another names it as a link in its banner", async () => {
+  const merged = setRow(1, { name: "Old work", merged_to: id(16) });
+  const world = { sets: [merged, setRow(16, { name: "Release target" })], xml: [], versions: [] };
+  const session = lens.createSession({ kind: "set", set: lens.normalizeSet(merged) }, ctxFor(fakeInstance(world)), { pageSysId: SET });
+  await session.prepare();
+  await session.start();
+  const banner = session.view().banners.find((entry) => /^This set was merged into /.test(entry.text));
+  assert.ok(banner);
+  assert.deepStrictEqual(plain(banner.parts),
+    ["This set was merged into ", { name: id(16), url: ORIGIN + "/sys_update_set.do?sys_id=" + id(16) }, "."]);
+  assert.deepStrictEqual(plain(banner.links), []);
+});
+
+function bannerWorld() {
+  return {
     sets: [
       setRow(11, { name: "Team_STRY0000101_AB_V1", sys_created_on: "2026-10-01 09:00:00", merged_to: id(16) }),
       setRow(12, { name: "Team_STRY0000101_AB_V2", sys_created_on: "2026-10-03 09:00:00", is_default: "true" }),
@@ -2297,16 +2374,7 @@ test("checked together, every set's banner names it: Default, backed out here, m
       versionRow(NAME(2), V2, "backedout", guid(2), "2", "2026-10-03 10:00:00"),
     ],
   };
-  const view = await reviewGroup(world);
-  const texts = view.banners.map((banner) => banner.text);
-  assert.ok(texts.includes("“Team_STRY0000101_AB_V2” is a Default set. Default sets aren't meant to be moved; this is a snapshot."));
-  assert.ok(texts.includes("“Team_STRY0000101_AB_V2” was backed out on this instance; its versions here are marked backed out."));
-  /* The sets here are normalised from raw rows, so the merged-into name is
-   * its id; a real read brings the display name. */
-  const merged = view.banners.find((banner) => /^“Team_STRY0000101_AB_V1” was merged into “/.test(banner.text));
-  assert.ok(merged);
-  assert.deepStrictEqual(plain(merged.links), [{ label: "Open that set", url: ORIGIN + "/sys_update_set.do?sys_id=" + id(16) }]);
-});
+}
 
 test("checked together, a set's rows found only under its retrieved copy still count, and say so", async () => {
   const world = {
@@ -2341,10 +2409,28 @@ test("checked together on another instance, past ten sets the rest are tallied w
     records: [], keys: [], filtered: [], unsent: 0,
   };
   const reply = { copies: [copy("committed", { set: 11, committedOn: "12 Oct 2026", localStateLabel: "Complete", linked: true })], clones: [] };
-  const lines = lens.remoteView(reply, request, [], "exampletest", ORIGIN, null).lines.map((line) => line.text);
+  const shown = lens.remoteView(reply, request, [], "exampletest", ORIGIN, null);
+  const lines = shown.lines.map((line) => line.text);
   assert.strictEqual(lines.length, 11);
   assert.strictEqual(lines[0], "“Story set 1” on exampletest: not found, or not visible to your account.");
   assert.strictEqual(lines[10], "2 more sets on exampletest: not found, or not visible to your account 1, committed 1.");
+  /* The panel says each set's answer under the set, so every set has one,
+   * dated, past ten too; the lines it replaces are marked. */
+  assert.ok(shown.lines.every((line) => line.set === true), "every line names a set or tallies them");
+  assert.strictEqual(shown.sets.length, 12);
+  assert.deepStrictEqual(plain(shown.sets[11]), { setId: setIds[11], word: "committed on 12 Oct 2026 (its local set is complete)" });
+  assert.deepStrictEqual(plain(shown.sets[0]), { setId: setIds[0], word: "not found, or not visible to your account" });
+});
+
+test("a single set's or a batch's check names no set for the panel to place", () => {
+  const one = { unit: "set", setIds: [id(300)], setNames: ["Solo"], records: [], keys: [], filtered: [], unsent: 0 };
+  const solo = lens.remoteView({ copies: [], clones: [] }, one, [], "exampletest", ORIGIN, null);
+  assert.deepStrictEqual(plain(solo.sets), []);
+  assert.ok(!solo.lines.some((line) => line.set));
+  const batch = { unit: "batch", setIds: [id(301), id(302)], setNames: ["Base", "Child"], records: [], keys: [], filtered: [], unsent: 0 };
+  const shown = lens.remoteView({ copies: [], clones: [] }, batch, [], "exampletest", ORIGIN, null);
+  assert.deepStrictEqual(plain(shown.sets), []);
+  assert.ok(!shown.lines.some((line) => line.set));
 });
 
 test("a name with two numbers takes the first as its story", () => {
@@ -2375,6 +2461,11 @@ test("checked together on another instance: each set's presence by name, and the
     "“Team_STRY0000101_AB_V2” on exampletest: not found, or not visible to your account.",
     "“Team_STRY0000101_CD_V3” on exampletest: not found, or not visible to your account.",
   ], "a line each: every committed set carries its own date");
+  assert.deepStrictEqual(plain(shown.sets), [
+    { setId: V1, word: "committed on 12 Oct 2026 (its local set is complete)" },
+    { setId: V2, word: "not found, or not visible to your account" },
+    { setId: V3, word: "not found, or not visible to your account" },
+  ], "and each set's answer by its id, for the panel to say under the set");
   assert.deepStrictEqual(plain(shown.perRow[replaced.key]),
     { kind: "inbatch", text: "On exampletest: runs the newest update of it in these sets" });
   assert.deepStrictEqual(plain(shown.lines[shown.lines.length - 1]),
